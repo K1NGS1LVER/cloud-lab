@@ -1451,14 +1451,8 @@ final class AppModel: ObservableObject {
 
     func toggleServices(_ cloud: CloudKind) {
         switch cloud {
-        case .gcp:
-            let next = !showGCPServices
-            showGCPServices = next
-            if next { showAWSServices = false }
-        case .aws:
-            let next = !showAWSServices
-            showAWSServices = next
-            if next { showGCPServices = false }
+        case .gcp: showGCPServices.toggle()
+        case .aws: showAWSServices.toggle()
         }
     }
 
@@ -1617,8 +1611,6 @@ final class AppModel: ObservableObject {
             return
         }
         gcpProvider = newProvider
-        showGCPServices = false
-        showAWSServices = false
         activities.removeAll { $0.cloud == .gcp }
         gcpServiceCounts = [:]
         var steps = colimaStartSteps()
@@ -1647,8 +1639,6 @@ final class AppModel: ObservableObject {
             return
         }
         awsProvider = newProvider
-        showGCPServices = false
-        showAWSServices = false
         activities.removeAll { $0.cloud == .aws }
         var steps = colimaStartSteps()
         if awsActive {
