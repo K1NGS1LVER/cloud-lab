@@ -8,12 +8,12 @@
 [![AWS](https://img.shields.io/badge/AWS-LocalStack-FF9900?logo=amazonaws&logoColor=white)](#what-it-runs)
 [![Docker](https://img.shields.io/badge/Docker-Colima-2496ED?logo=docker&logoColor=white)](#requirements-and-dependencies)
 
-A native macOS control room for a local AWS + GCP lab — no cloud accounts, no billing.
+A native macOS control room for a local AWS + GCP lab - no cloud accounts, no billing.
 Cloud Lab sits on top of [LocalCloud](https://local.cloud/docs/) (23 GCP services in one container)
 and [LocalStack](https://docs.localstack.cloud/) Community (35 AWS services in one container) running inside a Colima Docker VM.
 
 It gives you live status, start/stop/restart controls, health checks, logs, per-service memory budgets,
-Vim-style keyboard navigation, and upgrade/reinstall/version management for each runtime — all without Electron.
+Vim-style keyboard navigation, and upgrade/reinstall/version management for each runtime - all without Electron.
 
 ![Cloud Lab main window](docs/cloudlab-main.png)
 
@@ -45,25 +45,25 @@ Vim-style keyboard navigation, and upgrade/reinstall/version management for each
 
 | Runtime | Image | Services | Local endpoint |
 | --- | --- | --- | --- |
-| **GCP — LocalCloud** | `agentcloud/localcloud:lite` (CLI 0.1.16+) | 23 Google Cloud emulators: Cloud Storage, Pub/Sub, Firestore, Bigtable, Spanner, BigQuery, Cloud SQL, Memorystore (Redis/Valkey), Cloud Functions, Dataproc, AlloyDB, Cloud Tasks, Cloud Scheduler, Workflows, KMS, Secret Manager, Cloud IAM, Cloud Resource Manager, Service Usage, Cloud Billing, Logging, Monitoring, Sheets | `http://127.0.0.1:5380` (console + gateway) |
-| **AWS — LocalStack** | `localstack/localstack:4.14.0` | 35 AWS services: S3, DynamoDB, SQS, SNS, Lambda, IAM, EC2, CloudFormation, KMS, Secrets Manager, CloudWatch, Logs, EventBridge, Kinesis, OpenSearch, Redshift, Step Functions, and more | `http://127.0.0.1:4566` |
+| **GCP - LocalCloud** | `agentcloud/localcloud:lite` (CLI 0.1.16+) | 23 Google Cloud emulators: Cloud Storage, Pub/Sub, Firestore, Bigtable, Spanner, BigQuery, Cloud SQL, Memorystore (Redis/Valkey), Cloud Functions, Dataproc, AlloyDB, Cloud Tasks, Cloud Scheduler, Workflows, KMS, Secret Manager, Cloud IAM, Cloud Resource Manager, Service Usage, Cloud Billing, Logging, Monitoring, Sheets | `http://127.0.0.1:5380` (console + gateway) |
+| **AWS - LocalStack** | `localstack/localstack:4.14.0` | 35 AWS services: S3, DynamoDB, SQS, SNS, Lambda, IAM, EC2, CloudFormation, KMS, Secrets Manager, CloudWatch, Logs, EventBridge, Kinesis, OpenSearch, Redshift, Step Functions, and more | `http://127.0.0.1:4566` |
 
 Both runtimes are Docker containers inside a single Colima VM. Cloud Lab drives the same CLIs you would use
 by hand (`colima`, `docker`, `localcloud`), so anything it does can be reproduced from a terminal.
 
 ## Features
 
-- **Live status** — Colima VM specs, Docker Engine reachability, LocalCloud readiness and 23-service count, LocalStack health and available services.
-- **Service chips** — green/grey chips show which service ports are actually listening.
-- **One-click controls** — Start Everything / Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Console / Logs.
-- **Health check** — real end-to-end requests against GCP (GCS, Pub/Sub, Spanner, BigQuery) and AWS (STS, S3, DynamoDB, SQS), with a PASS/FAIL/SKIP report you can copy.
-- **Diagnostics** — failed actions open a logs sheet with the exact command, exit code/timeout, and stdout/stderr; crashed or stuck containers, OOM kills and Docker outages raise a problem banner and auto-open the relevant logs.
-- **Reset data** — per-cloud data reset with confirmation (LocalCloud: `localcloud reset --local-only`; LocalStack: removes container + volume).
-- **Resource allocation (secondary)** — a searchable sheet for all 58 services with enable switches, RAM sliders, Min / Default / Max values, and a live budget bar capped at 60% of host RAM and Colima VM memory.
-- **Runtime management (tertiary)** — a `⋯` menu on each cloud card for Check for updates, Upgrade to latest, Reinstall current image, and Change version / pin a tag — with preflight validation and automatic rollback on failure.
-- **Keyboard-first** — Vim motions (`j`/`k`/`h`/`l`, `gg`/`G`, `/` search, `?` help) and full keyboard operation of the resource and runtime-management sheets.
-- **Menu bar extra** — cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, Open Console, Resource allocation, Start/Stop Everything, Quit.
-- **No Electron, no package managers** — one SwiftUI/AppKit binary compiled with `swiftc`; no Swift packages, Node, or third-party app frameworks.
+- **Live status** - Colima VM specs, Docker Engine reachability, LocalCloud readiness and 23-service count, LocalStack health and available services. Refreshes every 2.5 s without flashing a spinner; manual refreshes show progress.
+- **Focused hierarchy** - one state-aware primary action row (Start Everything or Stop Everything, plus Health check), two cloud runtime cards with services collapsed behind **Show services**, a slim Environment strip (Colima + Docker), and a compact Terminal strip.
+- **One-click controls** - Start/Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Console / Logs.
+- **Health check** - real end-to-end requests against GCP (GCS, Pub/Sub, Spanner, BigQuery) and AWS (STS, S3, DynamoDB, SQS), with a PASS/FAIL/SKIP report you can copy.
+- **Diagnostics** - failed actions open a logs sheet with the exact command, exit code/timeout, and stdout/stderr; crashed or stuck containers, OOM kills and Docker outages raise a problem banner and auto-open the relevant logs.
+- **Reset data** - per-cloud data reset with a Vim-navigable confirmation overlay (LocalCloud: `localcloud reset --local-only`; LocalStack: removes container + volume).
+- **Resource allocation (secondary)** - a searchable sheet for all 58 services with enable switches, RAM sliders, Min / Default / Max values, a live budget bar capped at 60% of host RAM and Colima VM memory, and three presets: **Minimal**, **Standard**, **Maximize** (fills the cap without ever exceeding it or per-service maximums).
+- **Runtime management (tertiary)** - a `⋯` menu on each cloud card for Check for updates, Upgrade to latest, Reinstall current image, and Change version / pin a tag - with preflight validation and automatic rollback on failure.
+- **Keyboard-first** - Vim motions (`j`/`k`/`h`/`l`, `gg`/`G`, `/` search, `?` help) and full keyboard operation of Resource allocation, runtime management, logs, and reset confirmation popups.
+- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, Open Console, Resource allocation, Start/Stop Everything, Quit.
+- **No Electron, no package managers** - one SwiftUI/AppKit binary compiled with `swiftc`; no Swift packages, Node, or third-party app frameworks.
 
 ## Screenshots
 
@@ -75,20 +75,20 @@ by hand (`colima`, `docker`, `localcloud`), so anything it does can be reproduce
 
 ### Runtime requirements
 
-- **macOS 14 (Sonoma) or newer, Apple Silicon (arm64)** — the app is built for `arm64-apple-macos14.0`.
-- **Xcode Command Line Tools** — provides `swiftc` to build the app.
-- **[Colima](https://github.com/abhinav/colima)** and the **Docker CLI** — `brew install colima docker`.
+- **macOS 14 (Sonoma) or newer, Apple Silicon (arm64)** - the app is built for `arm64-apple-macos14.0`.
+- **Xcode Command Line Tools** - provides `swiftc` to build the app.
+- **[Colima](https://github.com/abhinav/colima)** and the **Docker CLI** - `brew install colima docker`.
 - **[LocalCloud](https://local.cloud/docs/)** CLI 0.1.16+ at `~/.local/bin/localcloud` (alias `lc`), plus access to the `agentcloud/localcloud` Docker image.
-- **Docker access to `localstack/localstack:4.14.0`** — pulled automatically on first start.
+- **Docker access to `localstack/localstack:4.14.0`** - pulled automatically on first start.
 - **macOS system runtimes** used by the helper scripts (standard library only):
-  - `/usr/bin/python3` — `json`, `os`, `re`, `subprocess`, `sys`, `time`, `urllib.request`
-  - `/usr/bin/ruby` — `yaml`, `open3`, `fileutils`
+  - `/usr/bin/python3` - `json`, `os`, `re`, `subprocess`, `sys`, `time`, `urllib.request`
+  - `/usr/bin/ruby` - `yaml`, `open3`, `fileutils`
 
 ### Optional CLI tools (for using the emulators)
 
-- **AWS CLI** (`brew install awscli`) — S3, DynamoDB, SQS, STS, etc.
-- **Google Cloud SDK** (`brew install --cask google-cloud-sdk`) — `gcloud storage`, `gcloud pubsub`, `gcloud spanner`, and `cbt` for Bigtable.
-- `curl` — used for BigQuery REST queries and health probes.
+- **AWS CLI** (`brew install awscli`) - S3, DynamoDB, SQS, STS, etc.
+- **Google Cloud SDK** (`brew install --cask google-cloud-sdk`) - `gcloud storage`, `gcloud pubsub`, `gcloud spanner`, and `cbt` for Bigtable.
+- `curl` - used for BigQuery REST queries and health probes.
 
 ### Build dependencies
 
@@ -146,21 +146,28 @@ so Google SDKs/CLIs target LocalCloud. Open a new terminal (or `unset` the varia
 
 ### Main window
 
-- **Dependencies** — Colima (start/stop) and Docker Engine status.
-- **Cloud runtimes** — GCP LocalCloud and AWS LocalStack cards: status, version, service chips, Start/Stop/Restart, Console, Logs, Reset data, and a `⋯` manage menu.
-- **Use in your terminal** — `New terminal` opens Terminal with `env.sh` already loaded; `Copy command` copies the setup line.
-- **Footer** — keyboard hint and `Selected: <control>` readout.
-- **`?`** — opens the keyboard shortcuts overlay; **`⋯`** in the header opens Resource allocation.
+- **Header** - app identity, overall status pill, manual refresh, and the `⋯` menu for Resource allocation.
+- **Primary action row** - one state-aware main action (`Start Everything` when stopped/partial, `Stop Everything` when everything runs) plus `Health check`.
+- **Cloud runtimes** - GCP LocalCloud and AWS LocalStack cards: status, version, one-line summary, Start/Stop/Restart, Console, Logs, Reset data, and the `⋯` manage menu. **Show services** expands the key service chips one card at a time.
+- **Environment** - a single compact strip for Colima VM (specs, Start/Stop) and Docker Engine reachability.
+- **Terminal** - `New terminal` opens Terminal with `env.sh` loaded; `Copy command` copies the setup line.
+- **Footer** - compact keyboard hint, `Selected: <control>` readout, refresh cadence, and "Local only · no billing".
+- **`?`** - opens the keyboard shortcuts overlay.
 
 ### Resource allocation (secondary)
 
 Open it from the header `⋯` menu, the menu bar icon, or press `/` (search ready) / `⌘,`.
 
 - **58 services**: 23 GCP and 35 AWS. Search by name, service ID, or cloud; filter with `All / GCP / AWS`.
+- **Three presets** (click the buttons or press `m` to cycle; they preserve which services are enabled):
+  - **Minimal** - sets every enabled service to its minimum (about 1.6 GB total with all 58 enabled).
+  - **Standard** - sets every enabled service to the recommended default (6.0 GB total).
+  - **Maximize** - starts from defaults and fills the remaining budget up to the hard cap, distributed proportionally to each service's remaining headroom and clamped to each service's maximum. It never exceeds the cap (7.5 GB here) and never exceeds a per-service maximum. If defaults would not fit a smaller cap, it starts from minimums and grows only to the cap.
+  - Any manual slider change shows **Custom**; switching preset discards manual tweaks for that draft until you apply or cancel.
 - **Per service**: enable switch, RAM slider, and **Min / Default (recommended) / Max** values. Tagged `native` services get real per-service caps:
-  - **BigQuery** — `services.catalog.bigquery.config.memory_limit` (DuckDB query memory)
-  - **Memorystore** — `services.catalog.memorystore.config.max_memory` (Valkey `maxmemory`)
-  - **Cloud SQL** — `services.catalog.cloudsql.config.mysql_innodb_buffer_pool_size` (allocation ÷ 8, clamped 32–512 MB)
+  - **BigQuery** - `services.catalog.bigquery.config.memory_limit` (DuckDB query memory)
+  - **Memorystore** - `services.catalog.memorystore.config.max_memory` (Valkey `maxmemory`)
+  - **Cloud SQL** - `services.catalog.cloudsql.config.mysql_innodb_buffer_pool_size` (allocation ÷ 8, clamped 32-512 MB)
 - **Budget**: total allocation must stay under the **hard cap** = min(60% of host RAM, Colima VM memory − reserve), where reserve = min(512 MB, Colima RAM ÷ 16). On a 16 GB Mac with an 8 GB Colima VM: hard cap 9.6 GB, soft target 50% = 8 GB, budget = 7.5 GB after the 512 MB reserve. Defaults total **6.0 GB (37.5% of host RAM)**: GCP 4.0 GB + AWS 2.0 GB.
 - **Enforcement**:
   - **GCP**: the enabled GCP sum becomes `host.memory` for the LocalCloud container; the enabled list becomes `services.enabled`; native caps are written under `services.catalog`.
@@ -172,11 +179,11 @@ Open it from the header `⋯` menu, the menu bar icon, or press `/` (search read
 
 Each cloud card has a **`⋯` manage menu** (tertiary actions, tucked away from the main status view):
 
-- **Manage `<runtime>`…** / **Change version…** — opens the management sheet.
-- **Check for updates** — queries Docker Hub for the latest tag and shows a banner (and updates the sheet if open).
-- **Upgrade to latest** — LocalCloud: `localcloud update` (CLI) + `localcloud start --pull` (newest image on channel); LocalStack: resolves the newest Docker Hub tag, pulls it, recreates, verifies health, and rolls back to the previous image on failure.
-- **Reinstall current image** — pulls the configured image again, recreates the container, verifies health, and rolls back on failure.
-- **Pin a version** — enter a tag or image reference in the management sheet and press **Apply version** (`⌘↩`):
+- **Manage `<runtime>`…** / **Change version…** - opens the management sheet.
+- **Check for updates** - queries Docker Hub for the latest tag and shows a banner (and updates the sheet if open).
+- **Upgrade to latest** - LocalCloud: `localcloud update` (CLI) + `localcloud start --pull` (newest image on channel); LocalStack: resolves the newest Docker Hub tag, pulls it, recreates, verifies health, and rolls back to the previous image on failure.
+- **Reinstall current image** - pulls the configured image again, recreates the container, verifies health, and rolls back on failure.
+- **Pin a version** - enter a tag or image reference in the management sheet and press **Apply version** (`⌘↩`):
   - LocalCloud examples: `lite`, `0.1.20-lite`, `0.1.20`, `latest`, or a full image. Normalized to `agentcloud/localcloud:<tag>`, saved as `host.image`, pulled, applied, and rolled back on failure.
   - LocalStack examples: `4.14.0`, `latest`, `4.13.0`, or a full image. Normalized to `localstack/localstack:<tag>`, saved in `runtimes.json`, pulled, recreated, verified, and rolled back on failure.
 
@@ -214,6 +221,7 @@ Press **`?`** in the app for the full overlay.
 | `H` / `L` | Decrease / increase by 64 MB |
 | `Space` / `Enter` | Enable / disable selected service |
 | `d` | Reset selected service to recommended default |
+| `m` | Cycle presets: Minimal → Standard → Maximize |
 | `R` | Reset all services to defaults (draft only) |
 | `f` or `1` / `2` / `3` | Cycle or pick All / GCP / AWS filter |
 | `/` | Start typing in search; `Esc` clears, exits search, then closes |
@@ -224,17 +232,21 @@ Press **`?`** in the app for the full overlay.
 
 | Keys | Action |
 | --- | --- |
+| `j` / `k`, `↓` / `↑` | Next / previous control (Close, Check, Version, Apply, Upgrade, Reinstall) |
+| `h` / `l`, `←` / `→` | Move within a row (version ↔ apply, upgrade ↔ reinstall) |
+| `gg` / `G` | First / last control |
+| `Enter` / `Space` | Activate selected control |
+| `/` or `Enter` on the version field | Edit the version tag (`Backspace` edits, `Enter`/`Esc` leaves editing) |
 | `⌘⇧U` | Check for updates |
 | `⌘U` | Upgrade to latest |
 | `⇧⌘R` | Reinstall current image |
-| `Tab` / click | Focus the version field |
 | `⌘↩` | Apply typed version |
-| `Esc` | Close sheet |
+| `Esc` | Leave editing / close sheet |
 
-**Other**
+**Logs sheet and reset confirmation**
 
-- Logs sheet: `Esc` closes, `⇧⌘C` copies logs.
-- Reset confirmation: `Enter` confirms, `Esc` cancels.
+- Logs sheet: `j` / `k` or `h` / `l` (or `Tab`) select Copy / Close, `Enter` / `Space` activates, `Esc` closes, `⇧⌘C` copies logs.
+- Reset confirmation: `j` / `k` / `Tab` / `h` / `l` select Cancel / Reset data, `Enter` / `Space` activates, `Esc` cancels.
 
 ## CLI helpers
 
@@ -272,7 +284,7 @@ source ~/cloud-emulators/env.sh
 | BigQuery REST / gRPC | `127.0.0.1:5388` / `5389` |
 | Memorystore (Redis/Valkey) | `127.0.0.1:5390` |
 | Cloud SQL PostgreSQL / MySQL | `127.0.0.1:5391` / `5406` |
-| LocalStack (all AWS services) | `127.0.0.1:4566` (plus `4510–4559`) |
+| LocalStack (all AWS services) | `127.0.0.1:4566` (plus `4510-4559`) |
 
 ## Data, config, and generated files
 
@@ -304,7 +316,7 @@ source ~/cloud-emulators/env.sh
 | `~/cloud-emulators/localcloud-catalog.json` | Cached list of LocalCloud service IDs from `/services` (used to filter config after upgrades). |
 | Docker volumes | `localcloud-data` and `localstack_data`. |
 
-> LocalCloud keeps its data in `localcloud-data` across stop/restart/reinstall. LocalStack's `localstack_data` volume is preserved, but in **LocalStack Community 4.14.0** S3 state did not survive container restarts in our testing (DynamoDB snapshots did) — treat S3 as ephemeral before upgrading or reinstalling LocalStack.
+> LocalCloud keeps its data in `localcloud-data` across stop/restart/reinstall. LocalStack's `localstack_data` volume is preserved, but in **LocalStack Community 4.14.0** S3 state did not survive container restarts in our testing (DynamoDB snapshots did) - treat S3 as ephemeral before upgrading or reinstalling LocalStack.
 
 ## Upgrade safety and compatibility
 
@@ -369,4 +381,4 @@ Cloud Lab is a single SwiftUI + AppKit application (`app/CloudLabApp.swift` plus
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT - see [LICENSE](LICENSE).
