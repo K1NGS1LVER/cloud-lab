@@ -27,6 +27,33 @@ enum Shell {
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
     static let pathPrefix = "\(home)/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/opt/homebrew/share/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
+    static let projectRoot: String = {
+        if let override = ProcessInfo.processInfo.environment["CLOUDLAB_HOME"], !override.isEmpty {
+            return URL(fileURLWithPath: override).standardizedFileURL.path
+        }
+        let bundle = Bundle.main.bundleURL
+        let appDir = bundle.pathExtension == "app" ? bundle.deletingLastPathComponent() : bundle
+        let parent = appDir.deletingLastPathComponent()
+        if FileManager.default.fileExists(atPath: parent.appendingPathComponent("emu").path) {
+            return parent.path
+        }
+        return "\(home)/cloud-emulators"
+    }()
+
+    static var envSourceCommand: String {
+        let path = "\(projectRoot)/env.sh"
+        let escaped = path.replacingOccurrences(of: "'", with: "'\\''")
+        return "source '\(escaped)'"
+    }
+
+    static var displayEnvSource: String {
+        if projectRoot == "\(home)/cloud-emulators" {
+            return "source ~/cloud-emulators/env.sh"
+        }
+        let path = "\(projectRoot)/env.sh"
+        return "source " + (path.contains(" ") ? "\"\(path)\"" : path)
+    }
+
     static func env() -> [String: String] {
         var e = ProcessInfo.processInfo.environment
         let existing = e["PATH"] ?? ""
@@ -406,8 +433,18 @@ enum Probe {
             if hr.ok, let d = hr.out.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                 edition = obj["edition"] as? String ?? ""
                 version = obj["version"] as? String ?? ""
-                if let services = obj["services"] as? [String: String] {
-                    for (k, v) in services where v == "available" || v == "running" { available.insert(k) }
+                if let services = obj["services"] as? [String: Any] {
+                    for (k, raw) in services {
+                        let state: String
+                        if let text = raw as? String {
+                            state = text.lowercased()
+                        } else if let dict = raw as? [String: Any], let text = dict["status"] as? String {
+                            state = text.lowercased()
+                        } else {
+                            state = ""
+                        }
+                        if state == "available" || state == "running" { available.insert(k) }
+                    }
                     s.availableServices = available.count
                 }
             }
@@ -608,14 +645,16 @@ func problemScanSelfTest() -> Bool {
 typealias CommandStep = (exe: String, args: [String], timeout: TimeInterval)
 
 enum Scripts {
-    static let terminalLauncher = """
-    #!/bin/zsh
-    # Interactive shell with the local emulator environment loaded (Cloud Lab "New terminal").
-    source "$HOME/cloud-emulators/env.sh" || exit 1
-    echo "Cloud Lab shell: AWS -> LocalStack http://127.0.0.1:4566 · GCP -> LocalCloud http://127.0.0.1:5380"
-    echo "Run 'exit' to leave the emulator environment."
-    exec /bin/zsh -i
-    """
+    static func terminalLauncher(root: String) -> String {
+        """
+        #!/bin/zsh
+        # Interactive shell with the local emulator environment loaded (Cloud Lab "New terminal").
+        \(Shell.envSourceCommand) || exit 1
+        echo "Cloud Lab shell: AWS -> LocalStack http://127.0.0.1:4566 · GCP -> LocalCloud http://127.0.0.1:5380"
+        echo "Run 'exit' to leave the emulator environment."
+        exec /bin/zsh -i
+        """
+    }
 }
 
 enum ResetTarget {
@@ -643,8 +682,10 @@ final class AppModel: ObservableObject {
     @Published var pendingReset: ResetTarget?
     @Published var showKeyboardHelp = false
     @Published var keyboardSelected: String?
+    @Published var manageRuntime: CloudKind?
 
     let resourceSheet = ResourceSheetState()
+    let runtimeManage = RuntimeManageState()
     var keyboardFrames: [String: CGRect] = [:]
 
     private var errorLogsText = ""
@@ -740,8 +781,8 @@ final class AppModel: ObservableObject {
         colima.running ? [] : [step("colima", ["start", "--vz-rosetta", "--cpu", "4", "--memory", "8", "--disk", "60"], 300)]
     }
 
-    private func localStackRunStep(_ mode: String, timeout: TimeInterval = 180) -> CommandStep {
-        step("/usr/bin/python3", ["\(Shell.home)/cloud-emulators/localstack-run.py", mode], timeout)
+    private func localStackRunStep(_ mode: String, extra: [String] = [], timeout: TimeInterval = 180) -> CommandStep {
+        step("/usr/bin/python3", ["\(Shell.projectRoot)/localstack-run.py", mode] + extra, timeout)
     }
 
     private func perform(_ label: String, steps: [CommandStep], ignoreFailure: Bool = false, doneMessage: String? = nil) {
@@ -900,6 +941,7 @@ final class AppModel: ObservableObject {
     // MARK: - Keyboard navigation
 
     func openResources(search: Bool = false) {
+        guard manageRuntime == nil else { return }
         showKeyboardHelp = false
         if showResources {
             if search { resourceSheet.setSearchActive(true) }
@@ -907,6 +949,135 @@ final class AppModel: ObservableObject {
         }
         resourceSheet.prepareForOpen(search: search)
         showResources = true
+    }
+
+    // MARK: - Runtime management
+
+    func openRuntimeManagement(_ cloud: CloudKind) {
+        guard !busy, !showResources, !showLogs else { return }
+        showKeyboardHelp = false
+        let state = runtimeManage
+        state.prepare(for: cloud)
+        let env = self.env
+        let snap = snapshot
+        DispatchQueue.global(qos: .userInitiated).async {
+            let info = RuntimeInspector.inspect(cloud, env: env, snapshot: snap)
+            let cached: String? = cloud == .gcp ? RuntimeRegistry.cachedLocalCloudLatest(lite: info.image.lowercased().contains("lite")) : nil
+            DispatchQueue.main.async {
+                guard state.cloud == cloud else { return }
+                state.applyInspection(info, cachedLatest: cached)
+            }
+        }
+        manageRuntime = cloud
+    }
+
+    func checkRuntimeUpdate(_ cloud: CloudKind) {
+        let state = runtimeManage
+        let tracksState = state.cloud == cloud && manageRuntime == cloud
+        if tracksState {
+            state.checking = true
+            state.checkMessage = nil
+            state.checkFailed = false
+        }
+        let env = self.env
+        let stateImage = state.cloud == cloud ? state.currentImage : ""
+        let snapshotImage = cloud == .gcp ? gcp.image : aws.image
+        let fallback = cloud == .gcp ? RuntimeRegistry.defaultLocalCloudImage : RuntimeRegistry.defaultLocalStackImage
+        let image = !stateImage.isEmpty ? stateImage : (!snapshotImage.isEmpty ? snapshotImage : fallback)
+        let lite = image.lowercased().contains("lite")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result: RuntimeLookupResult
+            if cloud == .gcp {
+                result = RuntimeRegistry.latestLocalCloudTag(env: env, lite: lite)
+            } else {
+                result = RuntimeRegistry.latestLocalStackTag(env: env)
+            }
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let tag):
+                    if tracksState {
+                        state.checking = false
+                        state.latestTag = tag
+                        state.checkFailed = false
+                        state.checkMessage = state.updateMessage(latest: tag)
+                    }
+                    self.message = self.updateBannerText(cloud: cloud, latest: tag)
+                    self.messageIsError = false
+                    self.errorLogsTitle = nil
+                    self.errorLogsText = ""
+                case .failure(let error):
+                    if tracksState {
+                        state.checking = false
+                        state.checkFailed = true
+                        state.checkMessage = "Update check failed: \(error)"
+                    }
+                    self.message = "\(cloud.runtimeName) update check failed: \(error)"
+                    self.messageIsError = true
+                }
+            }
+        }
+    }
+
+    private func updateBannerText(cloud: CloudKind, latest: String) -> String {
+        if cloud == .gcp {
+            let image = !runtimeManage.currentImage.isEmpty ? runtimeManage.currentImage : (gcp.image.isEmpty ? RuntimeRegistry.defaultLocalCloudImage : gcp.image)
+            let channel = image.lowercased().contains("lite") ? "lite" : "full"
+            let current = runtimeManage.cloud == .gcp ? runtimeManage.currentVersion : ""
+            let upToDate = RuntimeRegistry.sameVersion(current: current, latest: latest) || RuntimeRegistry.tagSuffix(image) == latest
+            return "LocalCloud latest \(channel) image: \(latest)" + (upToDate ? " · up to date" : " · update available")
+        }
+        let currentImage = runtimeManage.cloud == .aws && !runtimeManage.currentImage.isEmpty ? runtimeManage.currentImage : (aws.image.isEmpty ? RuntimeRegistry.defaultLocalStackImage : aws.image)
+        let currentTag = RuntimeRegistry.tagSuffix(currentImage)
+        if RuntimeRegistry.sameVersion(current: currentTag, latest: latest) || currentTag == latest {
+            return "LocalStack is up to date (\(latest))"
+        }
+        return "LocalStack latest tag: \(latest) (current \(currentTag)) · newer images may need a LocalStack auth token; failures roll back automatically"
+    }
+
+    func upgradeRuntime(_ cloud: CloudKind) {
+        guard !busy else { return }
+        if cloud == .gcp {
+            perform("Upgrade LocalCloud", steps: [
+                step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "upgrade"], 900)
+            ], doneMessage: "LocalCloud upgrade complete")
+        } else {
+            perform("Upgrade LocalStack", steps: [
+                localStackRunStep("upgrade", timeout: 900)
+            ], doneMessage: "LocalStack upgrade complete")
+        }
+    }
+
+    func reinstallRuntime(_ cloud: CloudKind) {
+        guard !busy else { return }
+        if cloud == .gcp {
+            perform("Reinstall LocalCloud", steps: [
+                step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "reinstall"], 900)
+            ], doneMessage: "LocalCloud reinstalled")
+        } else {
+            perform("Reinstall LocalStack", steps: [
+                localStackRunStep("reinstall", timeout: 900)
+            ], doneMessage: "LocalStack reinstalled")
+        }
+    }
+
+    @discardableResult
+    func setRuntimeVersion(_ cloud: CloudKind, _ raw: String) -> String? {
+        guard !busy else { return "Another action is still running." }
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return "Enter a version tag or image reference." }
+        guard !value.contains(where: { $0.isWhitespace }) else { return "Version tags and image references cannot contain spaces." }
+        if cloud == .gcp {
+            guard let image = RuntimeRegistry.normalizeLocalCloudImage(value) else { return "Enter a LocalCloud tag such as lite, 0.1.20-lite, or a full image." }
+            perform("Set LocalCloud version", steps: [
+                step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "set-version", image], 900)
+            ], doneMessage: "LocalCloud version set to \(image)")
+        } else {
+            guard let image = RuntimeRegistry.normalizeLocalStackImage(value) else { return "Enter a LocalStack tag such as 4.14.0 or latest." }
+            perform("Set LocalStack version", steps: [
+                localStackRunStep("set-version", extra: [image], timeout: 900)
+            ], doneMessage: "LocalStack version set to \(image)")
+        }
+        return nil
     }
 
     var keyboardSelectedLabel: String? {
@@ -941,6 +1112,7 @@ final class AppModel: ObservableObject {
             })
         }
         if !busy {
+            targets.append(KeyboardTarget(id: "gcp.manage", label: "Manage LocalCloud (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.gcp) })
             if gcpActive {
                 targets.append(KeyboardTarget(id: "gcp.stop", label: "Stop LocalCloud") { [weak self] in self?.stopGCP() })
                 targets.append(KeyboardTarget(id: "gcp.restart", label: "Restart LocalCloud") { [weak self] in self?.restartGCP() })
@@ -951,6 +1123,7 @@ final class AppModel: ObservableObject {
                 targets.append(KeyboardTarget(id: "gcp.start", label: "Start LocalCloud") { [weak self] in self?.startGCP() })
             }
             targets.append(KeyboardTarget(id: "gcp.logs", label: "LocalCloud logs") { [weak self] in self?.openLogs(.localCloud) })
+            targets.append(KeyboardTarget(id: "aws.manage", label: "Manage LocalStack (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.aws) })
             if awsActive {
                 targets.append(KeyboardTarget(id: "aws.stop", label: "Stop LocalStack") { [weak self] in self?.stopAWS() })
                 targets.append(KeyboardTarget(id: "aws.restart", label: "Restart LocalStack") { [weak self] in self?.restartAWS() })
@@ -993,7 +1166,7 @@ final class AppModel: ObservableObject {
             }
             return event
         }
-        if showLogs || pendingReset != nil { return event }
+        if showLogs || pendingReset != nil || manageRuntime != nil { return event }
         guard let window = NSApp.keyWindow, window.title == "Cloud Lab", window.sheetParent == nil else { return event }
         if !mods.isEmpty { return event }
         return handleMainKey(event)
@@ -1154,11 +1327,11 @@ final class AppModel: ObservableObject {
     }
 
     func openTerminal() {
-        let path = "\(Shell.home)/cloud-emulators/terminal.command"
+        let path = "\(Shell.projectRoot)/terminal.command"
         let fm = FileManager.default
         do {
             if !fm.fileExists(atPath: path) {
-                try Scripts.terminalLauncher.write(toFile: path, atomically: true, encoding: .utf8)
+                try Scripts.terminalLauncher(root: Shell.projectRoot).write(toFile: path, atomically: true, encoding: .utf8)
             }
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
         } catch {
@@ -1214,7 +1387,7 @@ final class AppModel: ObservableObject {
         df.dateFormat = "HH:mm:ss"
         var lines: [String] = ["Cloud Lab health check · \(df.string(from: Date()))"]
         var passed = 0, failed = 0, skipped = 0
-        let prefix = "source \"$HOME/cloud-emulators/env.sh\" >/dev/null 2>&1 || { echo 'could not source ~/cloud-emulators/env.sh'; exit 1; }; "
+        let prefix = Shell.envSourceCommand + " >/dev/null 2>&1 || { echo 'could not source env.sh'; exit 1; }; "
 
         func check(_ label: String, _ command: String) {
             let r = Shell.run("/bin/zsh", ["-c", prefix + command], timeout: 25, env: env)
@@ -1267,7 +1440,7 @@ final class AppModel: ObservableObject {
     func copyEnv() {
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString("source ~/cloud-emulators/env.sh", forType: .string)
+        pb.setString(Shell.displayEnvSource, forType: .string)
         message = "Copied terminal setup command"
         messageIsError = false
     }
@@ -1561,6 +1734,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $model.showResources) {
             ResourceAllocationSheet().environmentObject(model).environmentObject(model.resourceSheet)
+        }
+        .sheet(item: $model.manageRuntime) { cloud in
+            RuntimeManagementSheet().environmentObject(model).environmentObject(model.runtimeManage)
         }
         .alert(resetAlertTitle, isPresented: resetAlertBinding) {
             Button("Cancel", role: .cancel) { model.pendingReset = nil }
@@ -1924,6 +2100,8 @@ struct LocalCloudCard: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                RuntimeManageMenu(cloud: .gcp)
+                    .keyboardTarget("gcp.manage")
                 StatusBadge(state: g.state)
             }
 
@@ -2005,6 +2183,8 @@ struct LocalStackCard: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                RuntimeManageMenu(cloud: .aws)
+                    .keyboardTarget("aws.manage")
                 StatusBadge(state: a.state)
             }
 
@@ -2069,7 +2249,7 @@ struct TerminalCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Use in your terminal")
                     .font(.system(size: 13, weight: .semibold))
-                Text("source ~/cloud-emulators/env.sh")
+                Text(Shell.displayEnvSource)
                     .font(.system(size: 13, design: .monospaced))
                     .textSelection(.enabled)
                 Text("Or open a new Terminal with the emulator environment already loaded.")
@@ -2234,7 +2414,9 @@ struct CloudLabApp: App {
             print("keyboard navigation: \(navOK ? "ok" : "FAILED")")
             let sheetKeysOK = resourceSheetKeyboardSelfTest()
             print("resource sheet keys: \(sheetKeysOK ? "ok" : "FAILED")")
-            exit(ok && resourcesOK && navOK && sheetKeysOK ? 0 : 1)
+            let runtimeOK = runtimeUpgradeSelfTest()
+            print("runtime management: \(runtimeOK ? "ok" : "FAILED")")
+            exit(ok && resourcesOK && navOK && sheetKeysOK && runtimeOK ? 0 : 1)
         }
     }
 

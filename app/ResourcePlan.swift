@@ -299,11 +299,12 @@ enum ResourceValues {
 }
 
 enum ResourceStore {
-    static var resourcesURL: URL { URL(fileURLWithPath: "\(Shell.home)/cloud-emulators/resources.json") }
+    static var resourcesURL: URL { URL(fileURLWithPath: "\(Shell.projectRoot)/resources.json") }
+    static var catalogCacheURL: URL { URL(fileURLWithPath: "\(Shell.projectRoot)/localcloud-catalog.json") }
     static var localcloudConfigURL: URL { URL(fileURLWithPath: "\(Shell.home)/.local/share/localcloud/localcloud.yaml") }
 
     static let rubyUpdateScript = """
-    path, mem, enabled_csv, bq, redis, sql = ARGV
+    path, mem, enabled_csv, bq, redis, sql, mode = ARGV
     cfg = File.exist?(path) ? (YAML.load_file(path) || {}) : {}
     cfg = {} unless cfg.is_a?(Hash)
     cfg['version'] ||= 1
@@ -312,36 +313,117 @@ enum ResourceStore {
     cfg['host'] = host
     services = cfg['services'].is_a?(Hash) ? cfg['services'] : {}
     services['enabled'] = enabled_csv.split(',').reject { |x| x.empty? }
-    catalog = services['catalog'].is_a?(Hash) ? services['catalog'] : {}
-    { 'bigquery' => { 'memory_limit' => bq + 'MB' }, 'memorystore' => { 'max_memory' => redis + 'mb' }, 'cloudsql' => { 'mysql_innodb_buffer_pool_size' => sql + 'M' } }.each do |sid, values|
-      entry = catalog[sid].is_a?(Hash) ? catalog[sid] : {}
-      conf = entry['config'].is_a?(Hash) ? entry['config'] : {}
-      values.each { |k, v| conf[k] = v }
-      entry['config'] = conf
-      catalog[sid] = entry
+    if mode == 'omit_catalog'
+      services.delete('catalog')
+    else
+      catalog = services['catalog'].is_a?(Hash) ? services['catalog'] : {}
+      { 'bigquery' => { 'memory_limit' => bq + 'MB' }, 'memorystore' => { 'max_memory' => redis + 'mb' }, 'cloudsql' => { 'mysql_innodb_buffer_pool_size' => sql + 'M' } }.each do |sid, values|
+        entry = catalog[sid].is_a?(Hash) ? catalog[sid] : {}
+        conf = entry['config'].is_a?(Hash) ? entry['config'] : {}
+        values.each { |k, v| conf[k] = v }
+        entry['config'] = conf
+        catalog[sid] = entry
+      end
+      services['catalog'] = catalog
     end
-    services['catalog'] = catalog
     cfg['services'] = services
-    File.write(path + '.cloudlab.bak', File.read(path)) if File.exist?(path)
     File.write(path + '.cloudlab.tmp', YAML.dump(cfg))
     File.rename(path + '.cloudlab.tmp', path)
     """
 
+    static func knownLocalCloudServiceIDs(env: [String: String]) -> [String] {
+        let r = Shell.run("/usr/bin/curl", ["-fsS", "--max-time", "2", "http://127.0.0.1:5380/services"], timeout: 4, env: env)
+        if r.ok, let data = r.out.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let services = obj["services"] as? [[String: Any]] {
+            let ids = services.compactMap { $0["id"] as? String }
+            if !ids.isEmpty {
+                if let encoded = try? JSONEncoder().encode(ids) {
+                    try? encoded.write(to: catalogCacheURL, options: .atomic)
+                }
+                return ids
+            }
+        }
+        if let data = try? Data(contentsOf: catalogCacheURL),
+           let ids = try? JSONDecoder().decode([String].self, from: data), !ids.isEmpty {
+            return ids
+        }
+        return ResourceCatalog.specs.filter { $0.cloud == .gcp }.map(\.serviceID)
+    }
+
+    private static func runRubyConfigUpdate(candidateURL: URL, memArg: String, enabled: String, bq: Int, redis: Int, sql: Int, omitCatalog: Bool, env: [String: String]) -> CmdResult {
+        let mode = omitCatalog ? "omit_catalog" : "with_catalog"
+        return Shell.run("/usr/bin/ruby", ["-ryaml", "-e", rubyUpdateScript, candidateURL.path, memArg, enabled, "\(bq)", "\(redis)", "\(sql)", mode], timeout: 20, env: env)
+    }
+
+    private static func validateCandidate(_ url: URL, env: [String: String]) -> (ok: Bool, message: String) {
+        let docker = Shell.run("docker", ["info"], timeout: 6, env: env)
+        guard docker.ok else { return (true, "") }
+        let r = Shell.run("localcloud", ["start", "--dry-run", "--local-only", "--no-pull", "--tail", "0", url.path], timeout: 30, env: env)
+        if r.ok { return (true, "") }
+        let text = [r.err, r.out].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        return (false, String(text.suffix(500)))
+    }
+
     static func updateLocalCloudYAML(plan: ResourcePlan, env: [String: String]) -> String? {
         let gcpTotal = plan.totalMiB(for: .gcp)
         let memArg = ResourceValues.localcloudMemoryArg(gcpTotal)
-        let enabled = plan.enabledServiceIDs(for: .gcp).joined(separator: ",")
+        let known = Set(knownLocalCloudServiceIDs(env: env))
+        let desired = plan.enabledServiceIDs(for: .gcp)
+        let filtered = desired.filter { known.contains($0) }
+        guard !filtered.isEmpty else {
+            return "None of the configured GCP services are available in the installed LocalCloud version."
+        }
+        let enabled = filtered.joined(separator: ",")
         let bq = ResourceValues.bigqueryMemory(plan)
         let redis = ResourceValues.memorystoreMaxMemory(plan)
         let sql = ResourceValues.cloudsqlBufferPool(plan)
-        let path = localcloudConfigURL.path
+
+        let fm = FileManager.default
         do {
-            try FileManager.default.createDirectory(at: localcloudConfigURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createDirectory(at: localcloudConfigURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         } catch {
             return "Could not prepare LocalCloud config folder: \(error.localizedDescription)"
         }
-        let r = Shell.run("/usr/bin/ruby", ["-ryaml", "-e", rubyUpdateScript, path, memArg, enabled, "\(bq)", "\(redis)", "\(sql)"], timeout: 20, env: env)
-        guard r.ok else { return "Could not update localcloud.yaml: \(r.message)" }
+        let original = try? Data(contentsOf: localcloudConfigURL)
+        let candidateURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cloudlab-localcloud-\(UUID().uuidString).yaml")
+        defer {
+            try? fm.removeItem(at: candidateURL)
+            try? fm.removeItem(at: URL(fileURLWithPath: candidateURL.path + ".cloudlab.tmp"))
+        }
+
+        func prepareCandidate(omitCatalog: Bool) -> (ok: Bool, message: String) {
+            if let original {
+                do { try original.write(to: candidateURL, options: .atomic) } catch { return (false, error.localizedDescription) }
+            } else {
+                fm.createFile(atPath: candidateURL.path, contents: nil)
+            }
+            let r = runRubyConfigUpdate(candidateURL: candidateURL, memArg: memArg, enabled: enabled, bq: bq, redis: redis, sql: sql, omitCatalog: omitCatalog, env: env)
+            guard r.ok else { return (false, "Could not generate LocalCloud config: \(r.message)") }
+            return validateCandidate(candidateURL, env: env)
+        }
+
+        var result = prepareCandidate(omitCatalog: false)
+        if !result.ok {
+            // A new LocalCloud version may change native per-service config keys; retry without those overrides.
+            let fallback = prepareCandidate(omitCatalog: true)
+            if fallback.ok {
+                result = fallback
+            } else {
+                return "LocalCloud rejected the generated config (compatibility fallback failed): \(result.message) \(fallback.message)"
+            }
+        }
+        guard result.ok, let newData = try? Data(contentsOf: candidateURL) else {
+            return "Could not read validated LocalCloud config: \(result.message)"
+        }
+        do {
+            if let original {
+                try original.write(to: URL(fileURLWithPath: localcloudConfigURL.path + ".cloudlab.bak"), options: .atomic)
+            }
+            try newData.write(to: localcloudConfigURL, options: .atomic)
+        } catch {
+            return "Could not save LocalCloud config: \(error.localizedDescription)"
+        }
         return nil
     }
 

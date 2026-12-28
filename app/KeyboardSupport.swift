@@ -112,6 +112,8 @@ struct KeyboardHelpCard: View {
             ("⌘,", "Open Resource allocation"),
             ("⌘⇧/", "Toggle keyboard shortcuts help"),
             ("⇧⌘C", "Copy logs in the logs sheet"),
+            ("⌘⇧U", "Check runtime updates"),
+            ("⌘U / ⇧⌘R", "Upgrade / reinstall runtime (manage sheet)"),
             ("Esc", "Close logs, help, or confirmation"),
             ("Tab", "Move between buttons in alerts/sheets"),
             ("⌘Q", "Quit Cloud Lab")

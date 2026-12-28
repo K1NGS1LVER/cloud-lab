@@ -6,7 +6,7 @@ cd "$(dirname "$0")"
 APP="CloudLab.app"
 swiftc -O -parse-as-library -target arm64-apple-macos14.0 \
   -framework SwiftUI -framework AppKit -framework Combine \
-  CloudLabApp.swift ResourcePlan.swift ResourceAllocationSheet.swift KeyboardSupport.swift -o CloudLab
+  CloudLabApp.swift ResourcePlan.swift ResourceAllocationSheet.swift KeyboardSupport.swift RuntimeUpgrade.swift -o CloudLab
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
