@@ -151,10 +151,15 @@ struct KeyboardHelpCard: View {
                         .foregroundStyle(Palette.textSecondary)
                 }
                 Spacer()
-                Button("Close") { onClose() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Palette.accentFill)
-                    .keyboardShortcut(.cancelAction)
+                Button {
+                    onClose()
+                } label: {
+                    Text("Close")
+                        .foregroundStyle(Palette.onAccent)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Palette.accentFill)
+                .keyboardShortcut(.cancelAction)
             }
             .padding(16)
 

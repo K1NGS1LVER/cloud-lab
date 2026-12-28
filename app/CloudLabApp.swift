@@ -973,6 +973,9 @@ final class AppModel: ObservableObject {
 
     init() {
         Palette.current = theme.palette
+        if UserDefaults.standard.string(forKey: AppTheme.storageKey) == AppTheme.legacyMochaMutedRawValue {
+            UserDefaults.standard.set(theme.rawValue, forKey: AppTheme.storageKey)
+        }
         NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         let loaded = ProviderStore.load()
         providerConfig = loaded
@@ -2967,10 +2970,15 @@ struct ContentView: View {
                     Button("Cancel") { model.pendingReset = nil }
                         .buttonStyle(.bordered)
                         .vimFocusRing(model.resetSelected == "cancel")
-                    Button("Reset data", role: .destructive) { model.confirmPendingReset() }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Palette.alert)
-                        .vimFocusRing(model.resetSelected == "reset")
+                    Button(role: .destructive) {
+                        model.confirmPendingReset()
+                    } label: {
+                        Text("Reset data")
+                            .foregroundStyle(Palette.onAccent)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Palette.alert)
+                    .vimFocusRing(model.resetSelected == "reset")
                 }
                 HStack(spacing: 6) {
                     Image(systemName: "keyboard")
@@ -3660,8 +3668,11 @@ struct LogsSheet: View {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .help("Copy logs (⇧⌘C)")
                 .vimFocusRing(model.logsSelected == "copy")
-                Button("Close") {
+                Button {
                     model.showLogs = false
+                } label: {
+                    Text("Close")
+                        .foregroundStyle(Palette.onAccent)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Palette.accentFill)

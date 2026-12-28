@@ -79,7 +79,7 @@ do not provide.
 
 - **Live status** - Colima VM specs, Docker Engine reachability, and active-provider health: Floci GCP / LocalCloud for GCP and Floci / LocalStack for AWS, with the active provider's service count (28 / 139 on Floci, 23 / 35 on the fallbacks). Refreshes every 2.5 s silently in the background: routine checks never show spinners, disable controls, or flash the UI, and only real problems raise a banner.
 - **Focused hierarchy** - one clear primary action (**Health check**), with **Stop Everything** demoted to a quiet secondary control. Card content descends in emphasis: cloud name (largest, cloud-colored) → service count/state → endpoint + budget → **Show services** disclosure (collapsed by default) → muted Stop/Restart/Logs/Reset actions. Only one cloud's service chips expand at a time, keeping cards compact and the important information above the fold.
-- **Muted Catppuccin theme + Neutral option** - default **Catppuccin Mocha · Muted** (deep dark surfaces, low-saturation text, muted lavender action accent) uses a separate muted blue for **GCP** and muted peach for **AWS**; **Neutral · Black & White** is a fully monochrome alternative. Switch live from the header `⋯` → **Theme**, the app menu **Theme**, or the menu bar **Theme** submenu; the choice persists. No bright green status color, repeated success badges, or Recent activity gradient.
+- **Official Catppuccin Mocha theme + Neutral option** - default **Catppuccin Mocha** uses the official palette: deep dark surfaces (`#11111b` Crust window, `#1e1e2e` Base cards, `#313244` Surface0 borders), `#cdd6f4` Text, official **Blue `#89b4fa`** for GCP, **Peach `#fab387`** for AWS, and **Lavender `#b4befe`** for primary/focus; **Neutral · Black & White** is a fully monochrome alternative. Switch live from the header `⋯` → **Theme**, the app menu **Theme**, or the menu bar **Theme** submenu; the choice persists. No bright green status color, repeated success badges, or Recent activity gradient.
 - **Floci primary, fallbacks selectable** - each cloud card's small runtime selector shows the active provider (e.g. `Floci GCP ▾` / `Floci ▾`): Floci GCP + Floci are primary, while LocalCloud + LocalStack are secondary fallbacks. Switch from the selector, the card's `⋯` menu (**Switch to LocalCloud (fallback)** / **Switch to LocalStack (fallback)**), the Manage sheet, the menu bar **GCP runtime / AWS runtime** submenus, or `./emu switch`. Switching stops the old runtime, starts the selected one, preserves its data volume, and updates `providers.json` so `env.sh` follows. The switch control stays deliberately low-emphasis and is not competing with the primary action.
 - **One-click controls** - Start/Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Logs / Reset. LocalCloud's Console button appears only while LocalCloud is the active GCP runtime; Cloud Lab itself is the UI for both Floci emulators.
 - **Health check** - provider-aware real end-to-end requests: on Floci GCP, Cloud Storage, Pub/Sub, Secret Manager, and BigQuery; on LocalCloud, Cloud Storage, Pub/Sub, Spanner, and BigQuery; on either AWS runtime, STS, S3, DynamoDB, and SQS. Produces a PASS/FAIL/SKIP report you can copy.
@@ -292,7 +292,7 @@ What `sdk-smoke-test.py` verifies:
 
 - **Header** - app identity, manual refresh, and the `⋯` menu for Resource allocation, Project links, and **Theme**. There is no repeated overall-status pill or banner.
 - **Primary action row** - **Health check** is the single prominent primary action. **Start Everything / Stop Everything** remains available as a muted secondary control on the right (state-aware: Start when stopped/partial, Stop when running; data is kept).
-- **Cloud runtimes** - two compact, equal-header cards for GCP and AWS, each color-coded for its cloud (muted blue for GCP, muted peach for AWS). Information is deliberately incremental:
+- **Cloud runtimes** - two compact, equal-header cards for GCP and AWS, each color-coded for its cloud (Catppuccin Mocha Blue for GCP, Peach for AWS). Information is deliberately incremental:
   1. **Cloud identity** at the top: cloud icon + `GCP` / `AWS` in the largest, cloud-colored card title, with provider + version underneath.
   2. **Service metric**: compact service count (`28 services ready` / `139 services available`) plus endpoint, "always free", and memory budget.
   3. **`Show services` disclosure**: collapsed by default; expanding one cloud collapses the other. Service chips use the cloud's color for available services.
@@ -310,11 +310,11 @@ Cloud Lab ships two built-in themes in `app/Theme.swift`:
 
 | Theme | Default | Character | GCP / AWS colors |
 | --- | --- | --- | --- |
-| **Catppuccin Mocha · Muted** | Yes | Deep dark Catppuccin Mocha surfaces (`#11111b` window, `#1e1e2e` cards), low-saturation text, muted lavender action accent | Muted blue `#82a0d8` / muted peach `#dca67b` |
+| **Catppuccin Mocha** | Yes | Official Catppuccin Mocha palette: Crust `#11111b` window, Base `#1e1e2e` cards, Surface0 `#313244` borders, Text `#cdd6f4`, Subtext0 `#a6adc8`, Overlay1 `#7f849c`, Lavender `#b4befe` primary/focus, Red `#f38ba8` alerts | Blue `#89b4fa` / Peach `#fab387` |
 | **Neutral · Black & White** | No | Near-black monochrome surfaces with neutral grays and white primary actions; no hue except a desaturated alert | Light gray / mid gray |
 
-- Switch live from the header `⋯` → **Theme**, the app menu **Theme**, or the menu bar **Theme** submenu. The choice takes effect immediately across the window and sheets and persists in `UserDefaults` under `cloudlab.theme`.
-- Blue is reserved for GCP identity (icon, title, border tint, service dots, chips, resource rows) and peach for AWS; the general UI accent is muted lavender rather than bright blue, and secondary controls are neutral gray. There are no bright-green success treatments.
+- Switch live from the header `⋯` → **Theme**, the app menu **Theme**, or the menu bar **Theme** submenu. The choice takes effect immediately across the window and sheets and persists in `UserDefaults` under `cloudlab.theme`. A saved preference from the earlier custom muted palette (`mochaMuted`) migrates automatically to Catppuccin Mocha.
+- Blue is reserved for GCP identity (icon, title, border tint, service dots, chips, resource rows) and peach for AWS; the general UI accent is Catppuccin Lavender `#b4befe` rather than bright blue, and secondary controls are neutral gray. There are no bright-green success treatments.
 - The Neutral theme is fully monochrome so you can keep the same hierarchy without any color coding.
 
 ### Resource allocation (secondary)
@@ -327,7 +327,7 @@ Open it from the header `⋯` menu, the menu bar icon, or press `/` (search read
   - **Standard** - sets every enabled service to the recommended default (6.0 GB total).
   - **Maximize** - starts from defaults and fills the remaining budget up to the hard cap, distributed proportionally to each service's remaining headroom and clamped to each service's maximum. It never exceeds the cap (7.5 GB here) and never exceeds a per-service maximum. If defaults would not fit a smaller cap, it starts from minimums and grows only to the cap.
   - Any manual slider change shows **Custom**; switching preset discards manual tweaks for that draft until you apply or cancel.
-- **Per service**: enable switch, RAM slider, and **Min / Default (recommended) / Max** values. Each cloud section and its rows are color-coded (GCP muted blue, AWS muted peach); toggles and sliders inherit the row's cloud color, while selection, search focus, and the budget bar use the muted lavender accent. Tagged `native` services get real per-service caps:
+- **Per service**: enable switch, RAM slider, and **Min / Default (recommended) / Max** values. Each cloud section and its rows are color-coded (GCP Catppuccin Blue, AWS Peach); toggles and sliders inherit the row's cloud color, while selection, search focus, and the budget bar use Catppuccin Lavender. Tagged `native` services get real per-service caps:
   - **BigQuery** - `services.catalog.bigquery.config.memory_limit` (DuckDB query memory)
   - **Memorystore** - `services.catalog.memorystore.config.max_memory` (Valkey `maxmemory`)
   - **Cloud SQL** - `services.catalog.cloudsql.config.mysql_innodb_buffer_pool_size` (allocation ÷ 8, clamped 32-512 MB)
@@ -361,7 +361,7 @@ Notes:
 
 ### Recent activity
 
-A **Recent activity** card below the main controls - flat and visually identical to the other cards, with no gradient - shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`). GCP rows and badges use the muted blue cloud accent, AWS rows and badges use muted peach; failed statuses use the muted alert red and successful statuses stay neutral (no green).
+A **Recent activity** card below the main controls - flat and visually identical to the other cards, with no gradient - shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`). GCP rows and badges use Catppuccin Blue `#89b4fa`, AWS rows and badges use Peach `#fab387`; failed statuses use Catppuccin Red `#f38ba8` and successful statuses stay neutral (no green).
 
 - **AWS on Floci** - Floci's container writes every request/response as one HAR-shaped JSON line (`FLOCI_REQUEST_LOG_ENABLED=true`, `/app/data/floci-requests.jsonl`). Cloud Lab reads the newest lines and maps S3 REST paths/queries (CreateBucket, PutObject, GetObject, GetBucketWebsite, DeleteObject, ...), `X-Amz-Target` actions (DynamoDB, SQS, SSM, Secrets Manager, ...), Query-protocol actions (STS, SNS, EC2, IAM, CloudFormation, ...), and Lambda REST paths to provider/service/operation with the real HTTP status. **Security note:** Floci's request log contains request/response bodies including secrets; it lives only in the local Docker volume.
 - **GCP on Floci GCP** - Floci logs every API request at INFO (`Incoming request: POST /google.pubsub.v1.Publisher/CreateTopic`, `/bigquery/v2/...`, `/v1/projects/.../secrets`, `/storage/v1/...`, etc.). Cloud Lab maps those paths to service badges and operation names (`CreateTopic`, `Publish`, `Query`, `CreateSecret`, `UploadObject`, `ListBuckets`, ...); status codes are not present in that log, so rows show operation + time only. The app's own `/_floci/health` polling is filtered out.
@@ -374,7 +374,7 @@ A **Recent activity** card below the main controls - flat and visually identical
 Keep local apps (for example a Streamlit app on `http://localhost:8501`) one click away from Cloud Lab.
 
 - Open **Project links** with `p` on the main window, `⇧⌘P`, the header `⋯` menu, the menu bar icon, or the Projects strip's **Add link** / **Manage links** button.
-- Each link has a **Name** (optional; defaults to the host), **URL**, and **Connected cloud** badge (`GCP` muted blue, `AWS` muted peach, `GCP + AWS` lavender; grayscale in the Neutral theme). Bare local addresses such as `localhost:8501` are normalized to `http://`; other bare hosts get `https://`.
+- Each link has a **Name** (optional; defaults to the host), **URL**, and **Connected cloud** badge (`GCP` Catppuccin Blue, `AWS` Peach, `GCP + AWS` Lavender; grayscale in the Neutral theme). Bare local addresses such as `localhost:8501` are normalized to `http://`; other bare hosts get `https://`.
 - Saved links appear as clickable pills in the **Projects** strip on the main window; clicking one opens it in your default browser with the cloud badge visible. The strip and sheet both support the full Vim key flow.
 - Links are stored locally in `projects.json` (gitignored). The sheet supports adding, editing, changing the cloud badge, opening, and removing links.
 
@@ -528,7 +528,7 @@ python sdk-smoke-test.py
 │   ├── RuntimeProviders.swift   # Floci/LocalCloud + Floci/LocalStack provider model
 │   ├── ActivityFeed.swift       # Floci/LocalStack/LocalCloud request parsers, live card
 │   ├── ProjectLinks.swift       # project link store, Projects strip, manager sheet
-│   ├── Theme.swift              # Catppuccin Mocha (muted) + Neutral palettes, cloud accents, persistence
+│   ├── Theme.swift              # official Catppuccin Mocha + Neutral palettes, cloud accents, persistence
 │   ├── build-app.sh
 │   ├── install-app.sh           # build + /Applications/Cloud Lab.app + cloudlab launcher
 │   └── make-icon.swift

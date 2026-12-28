@@ -47,52 +47,53 @@ struct ThemePalette {
 }
 
 enum AppTheme: String, CaseIterable, Identifiable {
-    case mochaMuted
+    case mocha
     case neutral
 
     static let storageKey = "cloudlab.theme"
+    static let legacyMochaMutedRawValue = "mochaMuted"
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .mochaMuted: return "Catppuccin Mocha · Muted"
+        case .mocha: return "Catppuccin Mocha"
         case .neutral: return "Neutral · Black & White"
         }
     }
 
     var shortTitle: String {
         switch self {
-        case .mochaMuted: return "Mocha Muted"
+        case .mocha: return "Mocha"
         case .neutral: return "Neutral"
         }
     }
 
     var symbol: String {
         switch self {
-        case .mochaMuted: return "moon.stars.fill"
+        case .mocha: return "moon.stars.fill"
         case .neutral: return "circle.lefthalf.filled"
         }
     }
 
     var palette: ThemePalette {
         switch self {
-        case .mochaMuted:
+        case .mocha:
             return ThemePalette(
                 windowBackground: Color(hex: "#11111b"),
                 card: Color(hex: "#1e1e2e"),
                 border: Color(hex: "#313244"),
-                mutedFill: Color(hex: "#2b2b3d"),
-                subtleFill: Color(hex: "#232334"),
+                mutedFill: Color(hex: "#313244"),
+                subtleFill: Color(hex: "#181825"),
                 text: Color(hex: "#cdd6f4"),
                 textSecondary: Color(hex: "#a6adc8"),
                 textTertiary: Color(hex: "#7f849c"),
-                accent: Color(hex: "#a6a0d0"),
-                accentFill: Color(hex: "#6d6794"),
-                onAccent: Color(hex: "#f4f3fb"),
-                gcp: Color(hex: "#82a0d8"),
-                aws: Color(hex: "#dca67b"),
-                alert: Color(hex: "#e07d8c")
+                accent: Color(hex: "#b4befe"),
+                accentFill: Color(hex: "#b4befe"),
+                onAccent: Color(hex: "#1e1e2e"),
+                gcp: Color(hex: "#89b4fa"),
+                aws: Color(hex: "#fab387"),
+                alert: Color(hex: "#f38ba8")
             )
         case .neutral:
             return ThemePalette(
@@ -115,8 +116,9 @@ enum AppTheme: String, CaseIterable, Identifiable {
     }
 
     static func load() -> AppTheme {
-        guard let raw = UserDefaults.standard.string(forKey: storageKey),
-              let theme = AppTheme(rawValue: raw) else { return .mochaMuted }
+        guard let raw = UserDefaults.standard.string(forKey: storageKey) else { return .mocha }
+        if raw == legacyMochaMutedRawValue { return .mocha }
+        guard let theme = AppTheme(rawValue: raw) else { return .mocha }
         return theme
     }
 }
