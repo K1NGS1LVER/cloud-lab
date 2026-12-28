@@ -94,6 +94,20 @@ final class ResourceSheetState: ObservableObject {
         }
     }
 
+    func applyMode(_ mode: ResourceMode, budgetMiB: Int) {
+        warning = nil
+        draft.applyMode(mode, budgetMiB: budgetMiB)
+        let specs = visibleSpecs()
+        if let sel = selectedID, !specs.contains(where: { $0.id == sel }) {
+            selectedID = specs.first?.id
+        }
+    }
+
+    func cycleMode(budgetMiB: Int) {
+        let current = draft.detectedMode(budgetMiB: budgetMiB) ?? .maximize
+        applyMode(current.next, budgetMiB: budgetMiB)
+    }
+
     private func move(_ delta: Int) {
         let specs = visibleSpecs()
         guard !specs.isEmpty else {
@@ -247,6 +261,9 @@ final class ResourceSheetState: ObservableObject {
         case "d":
             lastGTime = nil
             resetSelected(budgetMiB: budgetMiB)
+        case "m":
+            lastGTime = nil
+            cycleMode(budgetMiB: budgetMiB)
         case "R":
             lastGTime = nil
             resetAllToDefaults()
@@ -288,6 +305,11 @@ struct ResourceAllocationSheet: View {
     private var overBudget: Bool { total > budget.capMiB }
     private var validationIssue: String? { state.draft.validationIssue(budgetMiB: budget.capMiB) }
     private var visibleSpecs: [ResourceSpec] { state.visibleSpecs() }
+    private var activeMode: ResourceMode? { state.draft.detectedMode(budgetMiB: budget.capMiB) }
+    private var modeHint: String {
+        if let mode = activeMode { return mode.summary }
+        return "Adjusted manually"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -374,6 +396,8 @@ struct ResourceAllocationSheet: View {
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            presetRow
+                .padding(.top, 2)
             if overBudget {
                 Label("Over budget. Lower allocations or disable a service before applying.", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5, weight: .medium))
@@ -388,6 +412,52 @@ struct ResourceAllocationSheet: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
+
+    private var presetRow: some View {
+        HStack(spacing: 8) {
+            Text("Preset")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                ForEach(ResourceMode.allCases) { mode in
+                    Button {
+                        state.applyMode(mode, budgetMiB: budget.capMiB)
+                    } label: {
+                        Text(mode.label)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(activeMode == mode ? Color.accentColor : Color.primary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(activeMode == mode ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(activeMode == mode ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(mode.summary)
+                    .accessibilityLabel("Apply \(mode.label) preset")
+                }
+            }
+            if activeMode == nil {
+                Text("Custom")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+            }
+            Spacer(minLength: 8)
+            Text(modeHint)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
     }
 
@@ -535,9 +605,9 @@ struct ResourceAllocationSheet: View {
     private var keyboardHints: some View {
         HStack(spacing: 6) {
             Image(systemName: "keyboard")
-            Text("j/k select · h/l ±8 MB · H/L ±64 MB · Space toggle · d default · R reset all · 1/2/3 filter · / search · ⌘↩ apply · Esc close")
+            Text("j/k select · h/l ±8 MB · H/L ±64 MB · Space toggle · d default · m preset · R reset · 1/2/3 filter · / search · ⌘↩ apply · Esc close")
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.72)
             Spacer(minLength: 8)
             if let sel = state.selectedID, let spec = ResourceCatalog.spec(id: sel) {
                 let a = state.draft.allocation(spec)
@@ -803,6 +873,23 @@ func resourceSheetKeyboardSelfTest() -> Bool {
     _ = state.handleKey(syntheticKeyEvent("l", code: 37), budgetMiB: budget)
     _ = state.handleKey(syntheticKeyEvent("R", code: 15, shift: true), budgetMiB: budget)
     guard state.draft == ResourcePlan.defaults() else { return false }
+
+    // Preset cycling from Standard: Maximize -> Minimal -> Standard -> Maximize, never over budget.
+    state.draft = .defaults()
+    guard state.draft.detectedMode(budgetMiB: budget) == .standard else { return false }
+    _ = state.handleKey(syntheticKeyEvent("m", code: 46), budgetMiB: budget)
+    guard state.draft.detectedMode(budgetMiB: budget) == .maximize,
+          state.draft.totalMiB == budget else { return false }
+    _ = state.handleKey(syntheticKeyEvent("m", code: 46), budgetMiB: budget)
+    guard state.draft.detectedMode(budgetMiB: budget) == .minimal,
+          state.draft.totalMiB < 6144,
+          state.draft.totalMiB <= budget else { return false }
+    _ = state.handleKey(syntheticKeyEvent("m", code: 46), budgetMiB: budget)
+    guard state.draft.detectedMode(budgetMiB: budget) == .standard,
+          state.draft.totalMiB == 6144 else { return false }
+    _ = state.handleKey(syntheticKeyEvent("m", code: 46), budgetMiB: budget)
+    guard state.draft.detectedMode(budgetMiB: budget) == .maximize else { return false }
+
     guard state.handleKey(syntheticKeyEvent("\r", code: 36, command: true), budgetMiB: budget) == .pass else { return false }
     return true
 }

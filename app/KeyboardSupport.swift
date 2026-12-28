@@ -111,6 +111,7 @@ struct KeyboardHelpCard: View {
             ("← / →", "Decrease / increase by 8 MB"),
             ("Space / Enter", "Enable / disable service"),
             ("d", "Reset service to recommended default"),
+            ("m", "Cycle Minimal / Standard / Maximize preset"),
             ("R", "Reset all services to defaults"),
             ("/", "Search services"),
             ("f or 1 / 2 / 3", "Cycle or pick All / GCP / AWS filter"),

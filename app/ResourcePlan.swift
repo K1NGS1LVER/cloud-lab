@@ -102,6 +102,36 @@ struct ServiceAllocation: Codable, Equatable {
     var mib: Int
 }
 
+enum ResourceMode: String, CaseIterable, Identifiable {
+    case minimal, standard, maximize
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .minimal: return "Minimal"
+        case .standard: return "Standard"
+        case .maximize: return "Maximize"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .minimal: return "Lowest RAM each enabled service needs"
+        case .standard: return "Recommended defaults"
+        case .maximize: return "Fills the budget up to the cap, within each service maximum"
+        }
+    }
+
+    var next: ResourceMode {
+        switch self {
+        case .minimal: return .standard
+        case .standard: return .maximize
+        case .maximize: return .minimal
+        }
+    }
+}
+
 struct ResourcePlan: Codable, Equatable {
     var version: Int = 1
     var services: [String: ServiceAllocation] = [:]
@@ -203,6 +233,109 @@ struct ResourcePlan: Codable, Equatable {
             return "Enable at least one \(cloud.label) service."
         }
         return nil
+    }
+
+    // MARK: - Allocation presets
+
+    func plan(for mode: ResourceMode, budgetMiB: Int) -> ResourcePlan {
+        var result = self
+        let specs = ResourceCatalog.specs
+        let enabledSpecs = specs.filter { allocation($0).enabled }
+        var target: [String: Int] = [:]
+
+        func fill(_ base: (ResourceSpec) -> Int, _ ceiling: (ResourceSpec) -> Int) {
+            let bases = Dictionary(uniqueKeysWithValues: enabledSpecs.map { ($0.id, base($0)) })
+            let baseTotal = bases.values.reduce(0, +)
+            let capacities = Dictionary(uniqueKeysWithValues: enabledSpecs.map { ($0.id, max(0, ceiling($0) - base($0))) })
+            let capacityTotal = capacities.values.reduce(0, +)
+            guard baseTotal <= budgetMiB, capacityTotal > 0 else {
+                for spec in enabledSpecs { target[spec.id] = bases[spec.id] ?? spec.minMiB }
+                return
+            }
+            let usable = min(budgetMiB - baseTotal, capacityTotal)
+            let usable8 = usable - (usable % 8)
+            guard usable8 > 0 else {
+                for spec in enabledSpecs { target[spec.id] = bases[spec.id] ?? spec.minMiB }
+                return
+            }
+            var extras: [String: Int] = [:]
+            var fractions: [String: Double] = [:]
+            for spec in enabledSpecs {
+                let capacity = capacities[spec.id] ?? 0
+                let exact = Double(usable8) * Double(capacity) / Double(capacityTotal)
+                let extra = min(capacity, Int(exact / 8.0) * 8)
+                extras[spec.id] = extra
+                fractions[spec.id] = exact - Double(extra)
+            }
+            var leftover = usable8 - extras.values.reduce(0, +)
+            while leftover >= 8 {
+                var best: ResourceSpec?
+                var bestFraction = -Double.infinity
+                for spec in enabledSpecs {
+                    let capacity = capacities[spec.id] ?? 0
+                    if (extras[spec.id] ?? 0) + 8 > capacity { continue }
+                    let fraction = fractions[spec.id] ?? 0
+                    if fraction > bestFraction || (fraction == bestFraction && (best == nil || spec.id < best!.id)) {
+                        best = spec
+                        bestFraction = fraction
+                    }
+                }
+                guard let chosen = best else { break }
+                extras[chosen.id, default: 0] += 8
+                fractions[chosen.id, default: 0] -= 8
+                leftover -= 8
+            }
+            for spec in enabledSpecs {
+                target[spec.id] = (bases[spec.id] ?? spec.minMiB) + (extras[spec.id] ?? 0)
+            }
+        }
+
+        switch mode {
+        case .minimal:
+            for spec in specs {
+                result.services[spec.id] = ServiceAllocation(enabled: allocation(spec).enabled, mib: spec.minMiB)
+            }
+            return result
+        case .standard:
+            for spec in specs {
+                result.services[spec.id] = ServiceAllocation(enabled: allocation(spec).enabled, mib: spec.defaultMiB)
+            }
+            return result
+        case .maximize:
+            let defaultTotal = enabledSpecs.reduce(0) { $0 + $1.defaultMiB }
+            if defaultTotal <= budgetMiB {
+                fill({ $0.defaultMiB }, { $0.maxMiB })
+            } else {
+                // Defaults do not fit the cap: fall back to minimums and grow within the budget.
+                fill({ $0.minMiB }, { $0.maxMiB })
+            }
+        }
+
+        for spec in specs {
+            let a = allocation(spec)
+            if a.enabled {
+                let value = target[spec.id] ?? spec.minMiB
+                result.services[spec.id] = ServiceAllocation(enabled: true, mib: max(spec.minMiB, min(spec.maxMiB, value)))
+            } else {
+                let fallback = mode == .minimal ? spec.minMiB : spec.defaultMiB
+                result.services[spec.id] = ServiceAllocation(enabled: false, mib: fallback)
+            }
+        }
+        return result
+    }
+
+    func detectedMode(budgetMiB: Int) -> ResourceMode? {
+        for mode in ResourceMode.allCases {
+            let candidate = plan(for: mode, budgetMiB: budgetMiB)
+            if ResourceCatalog.specs.allSatisfy({ candidate.allocation($0) == allocation($0) }) {
+                return mode
+            }
+        }
+        return nil
+    }
+
+    mutating func applyMode(_ mode: ResourceMode, budgetMiB: Int) {
+        self = plan(for: mode, budgetMiB: budgetMiB)
     }
 
     static func load(from url: URL = ResourceStore.resourcesURL) -> ResourcePlan {
@@ -502,6 +635,60 @@ func resourcePlanSelfTest() -> Bool {
 
     guard ResourceValues.localcloudMemoryArg(4096) == "4g", ResourceValues.localcloudMemoryArg(3584) == "3584m" else { return false }
     guard ResourceValues.cloudsqlBufferPool(defaults) == 64 else { return false }
+
+    // Presets: Minimal, Standard (defaults), Maximize within the cap.
+    let minExpected = specs.reduce(0) { $0 + $1.minMiB }
+    let maxExpected = specs.reduce(0) { $0 + $1.maxMiB }
+    let cap = budget.capMiB
+    guard defaults.detectedMode(budgetMiB: cap) == .standard else { return false }
+
+    var minimalPlan = defaults
+    minimalPlan.applyMode(.minimal, budgetMiB: cap)
+    guard minimalPlan.detectedMode(budgetMiB: cap) == .minimal,
+          minimalPlan.totalMiB == minExpected,
+          minimalPlan.totalMiB <= cap,
+          minimalPlan.validationIssue(budgetMiB: cap) == nil,
+          specs.allSatisfy({ minimalPlan.allocation($0).mib == $0.minMiB }) else { return false }
+
+    var maxPlan = defaults
+    maxPlan.applyMode(.maximize, budgetMiB: cap)
+    guard maxPlan.detectedMode(budgetMiB: cap) == .maximize,
+          maxPlan.totalMiB == cap,
+          maxPlan.validationIssue(budgetMiB: cap) == nil,
+          specs.allSatisfy({ spec in
+              let a = maxPlan.allocation(spec)
+              return a.enabled && a.mib >= spec.defaultMiB && a.mib <= spec.maxMiB
+          }) else { return false }
+
+    var customPlan = defaults
+    customPlan.setMib(640, for: bq, budgetMiB: cap)
+    guard customPlan.detectedMode(budgetMiB: cap) == nil else { return false }
+
+    var partialPlan = defaults
+    guard partialPlan.setEnabled(false, for: gcs, budgetMiB: cap) == nil,
+          partialPlan.setEnabled(false, for: s3, budgetMiB: cap) == nil else { return false }
+    partialPlan.applyMode(.maximize, budgetMiB: cap)
+    guard !partialPlan.allocation(gcs).enabled,
+          !partialPlan.allocation(s3).enabled,
+          partialPlan.totalMiB == cap,
+          partialPlan.detectedMode(budgetMiB: cap) == .maximize else { return false }
+
+    let tightPlan = defaults.plan(for: .maximize, budgetMiB: 4096)
+    guard tightPlan.totalMiB == 4096,
+          tightPlan.totalMiB <= 4096,
+          tightPlan.detectedMode(budgetMiB: 4096) == .maximize,
+          specs.allSatisfy({ tightPlan.allocation($0).mib <= $0.maxMiB }) else { return false }
+
+    let hugePlan = defaults.plan(for: .maximize, budgetMiB: 1_000_000)
+    guard hugePlan.totalMiB == maxExpected,
+          specs.allSatisfy({ hugePlan.allocation($0).mib == $0.maxMiB }) else { return false }
+
+    // Standard never mutates the cap; if defaults do not fit, validation reports over budget.
+    var overStandard = defaults
+    overStandard.applyMode(.standard, budgetMiB: 4096)
+    guard overStandard.totalMiB == 6144,
+          overStandard.detectedMode(budgetMiB: 4096) == .standard,
+          overStandard.validationIssue(budgetMiB: 4096) != nil else { return false }
 
     // Search matches name, ID, cloud or runtime; every whitespace-separated term must match.
     guard let s3Spec = ResourceCatalog.spec(id: "aws:s3"),
