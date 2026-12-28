@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Foundation
 
 extension Color {
@@ -121,6 +122,55 @@ enum AppTheme: String, CaseIterable, Identifiable {
         guard let theme = AppTheme(rawValue: raw) else { return .mocha }
         return theme
     }
+}
+
+func colorHexSelfTest() -> Bool {
+    func checkColorComponents(_ hex: String, r: Double, g: Double, b: Double, a: Double, label: String) -> Bool {
+        let c = NSColor(Color(hex: hex)).usingColorSpace(.sRGB)
+        guard let c else { print("FAIL colorHex \(label): can't convert to sRGB"); return false }
+        let dr = Double(c.redComponent), dg = Double(c.greenComponent), db = Double(c.blueComponent), da = Double(c.alphaComponent)
+        let close = { (x: Double, y: Double) in abs(x - y) < 0.001 }
+        guard close(dr, r), close(dg, g), close(db, b), close(da, a) else {
+            print("FAIL colorHex \(label): expected (\(r),\(g),\(b),\(a)) got (\(dr),\(dg),\(db),\(da))")
+            return false
+        }
+        print("PASS colorHex \(label): \(hex) → (\(dr), \(dg), \(db), \(da))")
+        return true
+    }
+    var ok = true
+    ok = ok && checkColorComponents("#ff0000", r: 1, g: 0, b: 0, a: 1, label: "solid red")
+    ok = ok && checkColorComponents("00ff00", r: 0, g: 1, b: 0, a: 1, label: "green no hash")
+    ok = ok && checkColorComponents("#0000ff", r: 0, g: 0, b: 1, a: 1, label: "solid blue")
+    ok = ok && checkColorComponents("#8040c0", r: 128.0/255, g: 64.0/255, b: 192.0/255, a: 1, label: "mixed 6-digit")
+    ok = ok && checkColorComponents("#ff000080", r: 1, g: 0, b: 0, a: 128.0/255, label: "8-digit with alpha")
+    ok = ok && checkColorComponents(" #ffffff ", r: 1, g: 1, b: 1, a: 1, label: "whitespace trimmed")
+    return ok
+}
+
+func themeSelfTest() -> Bool {
+    // All themes produce distinct, non-default palettes with valid colors.
+    let themes = AppTheme.allCases
+    guard themes.count == 2, themes.contains(.mocha), themes.contains(.neutral) else {
+        print("FAIL theme: expected exactly mocha + neutral cases")
+        return false
+    }
+    for theme in themes {
+        let p = theme.palette
+        guard p.text != p.windowBackground else { print("FAIL theme \(theme.rawValue): text on background"); return false }
+        guard p.accent != p.text else { print("FAIL theme \(theme.rawValue): accent equals text"); return false }
+        guard p.gcp != p.aws else { print("FAIL theme \(theme.rawValue): cloud colors identical"); return false }
+        guard p.alert != p.text else { print("FAIL theme \(theme.rawValue): alert equals text"); return false }
+        print("PASS theme palette valid: \(theme.title)")
+    }
+    // Palettes must differ between themes.
+    let mocha = AppTheme.mocha.palette
+    let neutral = AppTheme.neutral.palette
+    guard mocha.windowBackground != neutral.windowBackground else { print("FAIL theme: backgrounds identical"); return false }
+    // Raw values round-trip; legacy and unknown values map to defaults.
+    guard AppTheme(rawValue: "mocha") == .mocha, AppTheme(rawValue: "neutral") == .neutral else { print("FAIL theme: rawValue round-trip"); return false }
+    guard AppTheme(rawValue: AppTheme.legacyMochaMutedRawValue) == nil else { print("FAIL theme: legacy rawValue should not init"); return false }
+    print("PASS theme rawValue round-trip + legacy mapping")
+    return true
 }
 
 enum Palette {

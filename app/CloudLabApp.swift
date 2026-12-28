@@ -176,6 +176,31 @@ struct DockerStatus {
     var arch = ""
     var detail = "Checking…"
     var error = ""
+    var engine = ""   // "Colima", "Docker Desktop", or "" when unknown/unreachable
+}
+
+enum DockerEngine {
+    static let dockerDesktopApp = "/Applications/Docker.app"
+
+    /// True when the Docker Desktop application bundle exists on this Mac.
+    static func dockerDesktopInstalled() -> Bool {
+        FileManager.default.fileExists(atPath: dockerDesktopApp, isDirectory: nil)
+    }
+
+    /// Name of the engine backing a reachable Docker CLI ("Colima",
+    /// "Docker Desktop", or "" when it cannot be determined).
+    static func detect(env: [String: String]) -> String {
+        let ctx = Shell.run("docker", ["context", "show"], timeout: 4, env: env)
+            .out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ctx.contains("colima") { return "Colima" }
+        if ctx.contains("desktop") { return "Docker Desktop" }
+        let os = Shell.run("docker", ["info", "--format", "{{.OperatingSystem}}"], timeout: 4, env: env)
+            .out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if os.lowercased().contains("docker desktop") { return "Docker Desktop" }
+        if os.lowercased().contains("colima") { return "Colima" }
+        if ctx.isEmpty && !dockerDesktopInstalled() { return "" }
+        return ""
+    }
 }
 
 struct ServiceChip: Identifiable {
@@ -318,15 +343,20 @@ enum Probe {
             s.reachable = true
             s.version = parts.first ?? ""
             s.arch = parts.count > 1 ? parts[1] : ""
-            s.detail = "Engine \(s.version) · \(s.arch)"
+            s.engine = DockerEngine.detect(env: env)
+            s.detail = s.engine.isEmpty
+                ? "Engine \(s.version) · \(s.arch)"
+                : "\(s.engine) · Engine \(s.version) · \(s.arch)"
         } else {
             s.error = r.message
             if r.exit == 127 {
                 s.detail = "Docker CLI not found"
             } else if colima.running {
                 s.detail = "Colima is running but the engine is not answering."
+            } else if DockerEngine.dockerDesktopInstalled() {
+                s.detail = "Not reachable. Start Docker Desktop (or Colima) to connect."
             } else {
-                s.detail = "Not reachable. Start Colima to connect."
+                s.detail = "Not reachable. Start Colima (or install Docker Desktop) to connect."
             }
         }
         return s
@@ -359,9 +389,9 @@ enum Probe {
             return s
         }
 
-        guard colima.running, docker.reachable else {
+        guard docker.reachable else {
             s.state = .blocked
-            s.detail = "Docker is not running. Start Colima, then start LocalCloud."
+            s.detail = "Docker is not running. Start Colima or Docker Desktop, then start LocalCloud."
             return s
         }
 
@@ -443,7 +473,7 @@ enum Probe {
 
         guard docker.reachable else {
             s.state = .blocked
-            s.detail = "Docker is not running. Start Colima, then start Floci GCP."
+            s.detail = "Docker is not running. Start Colima or Docker Desktop, then start Floci GCP."
             return s
         }
 
@@ -541,7 +571,7 @@ enum Probe {
 
         guard docker.reachable else {
             s.state = .blocked
-            s.detail = "Docker is not running. Start Colima, then start LocalStack."
+            s.detail = "Docker is not running. Start Colima or Docker Desktop, then start LocalStack."
             return s
         }
 
@@ -629,7 +659,7 @@ enum Probe {
 
         guard docker.reachable else {
             s.state = .blocked
-            s.detail = "Docker is not running. Start Colima, then start Floci."
+            s.detail = "Docker is not running. Start Colima or Docker Desktop, then start Floci."
             return s
         }
 
@@ -752,13 +782,13 @@ enum ProblemScan {
             return seconds >= grace ? seconds : nil
         }
 
-        if !snap.colima.installed {
+        if !snap.colima.installed && !snap.docker.reachable && !DockerEngine.dockerDesktopInstalled() {
             result.problems.append(Problem(
                 id: "colima-missing",
-                title: "Colima CLI not found",
-                detail: "Colima is required to run Docker and both cloud runtimes.",
+                title: "No Docker engine found",
+                detail: "Cloud Lab needs Docker to run both cloud runtimes. Use Docker Desktop or Colima.",
                 target: nil,
-                staticText: "The colima executable was not found on PATH.\n\nInstall Colima and the Docker CLI with Homebrew:\n  brew install colima docker\n\nThen open Cloud Lab again."
+                staticText: "Neither Docker Desktop nor Colima was found.\n\nUse Docker Desktop (https://www.docker.com/products/docker-desktop/) or install Colima and the Docker CLI with Homebrew:\n  brew install colima docker\n\nThen open Cloud Lab again."
             ))
         }
 
@@ -771,6 +801,17 @@ enum ProblemScan {
                 detail: "Colima reports running, but Docker requests have been failing for \(Int(seconds))s.",
                 target: nil,
                 staticText: "$ docker info\n\(raw)\n\nColima is running but the Docker engine did not answer.\nRestart Colima from its card (Stop, then Start), or in a terminal:\n  colima stop && colima start"
+            ))
+        }
+        if !snap.colima.running && DockerEngine.dockerDesktopInstalled() && !snap.docker.reachable,
+           let seconds = elapsed("docker-down", active: true, grace: dockerGrace) {
+            let raw = snap.docker.error.isEmpty ? snap.docker.detail : snap.docker.error
+            result.problems.append(Problem(
+                id: "docker-down-dd",
+                title: "Docker Desktop is not answering",
+                detail: "Docker Desktop appears installed but Docker requests have been failing for \(Int(seconds))s.",
+                target: nil,
+                staticText: "The Docker Desktop app may need to be started.\n\nEnsure Docker Desktop is open (or running), then try again.\n\nTo start Docker Desktop: open the Docker app from Applications.\n\nTo restart Colima instead: in a terminal run `colima stop && colima start`."
             ))
         }
 
@@ -1006,7 +1047,7 @@ final class AppModel: ObservableObject {
     var gcpActive: Bool { gcp.state == .running || gcp.state == .starting }
     var awsActive: Bool { aws.state == .running || aws.state == .starting }
     var anyActive: Bool { colima.running || docker.reachable || gcpActive || awsActive }
-    var everythingRunning: Bool { colima.running && docker.reachable && gcp.state == .running && aws.state == .running }
+    var everythingRunning: Bool { docker.reachable && gcp.state == .running && aws.state == .running }
 
     var overallText: String {
         if everythingRunning { return "Everything running" }
@@ -1417,7 +1458,32 @@ final class AppModel: ObservableObject {
     }
 
     private func colimaStartSteps() -> [CommandStep] {
-        colima.running ? [] : [step("colima", ["start", "--vz-rosetta", "--cpu", "4", "--memory", "8", "--disk", "60"], 300)]
+        ensureDockerEngineSteps()
+    }
+
+    /// Returns the commands needed to make a Docker engine reachable:
+    /// Colima (if installed), Docker Desktop (if available), or nothing if
+    /// an engine is already answering. Starts whichever engine is installed.
+    private func ensureDockerEngineSteps() -> [CommandStep] {
+        // Engine already reachable — nothing to do.
+        if docker.reachable { return [] }
+
+        // Colima installed → start it (if stopped); nothing if already running.
+        if colima.installed {
+            return colima.running ? [] : [step("colima", ["start", "--vz-rosetta", "--cpu", "4", "--memory", "8", "--disk", "60"], 300)]
+        }
+
+        // Docker Desktop installed → launch the app, then wait for its engine.
+        if DockerEngine.dockerDesktopInstalled() {
+            return [
+                step("/usr/bin/open", ["-a", "Docker"], 20),
+                step("/bin/bash", ["-c", "for i in $(seq 1 120); do docker info >/dev/null 2>&1 && exit 0; sleep 1; done; echo 'Docker Desktop did not start' >&2; exit 1"], 150),
+            ]
+        }
+
+        // Neither Colima nor Docker Desktop installed — colima start will fail
+        // informatively and surface the missing-engine problem.
+        return [step("colima", ["start", "--vz-rosetta", "--cpu", "4", "--memory", "8", "--disk", "60"], 300)]
     }
 
     private func localStackRunStep(_ mode: String, extra: [String] = [], timeout: TimeInterval = 180) -> CommandStep {
@@ -1530,11 +1596,11 @@ final class AppModel: ObservableObject {
 
     // Dependency actions
     func startColima() {
-        perform("Start Colima", steps: [step("colima", ["start", "--vz-rosetta", "--cpu", "4", "--memory", "8", "--disk", "60"], 300)])
+        perform("Start Docker engine", steps: ensureDockerEngineSteps())
     }
 
     func stopColima() {
-        perform("Stop Colima (also stops both clouds)", steps: [step("colima", ["stop"], 120)])
+        perform("Stop Colima (also stops both clouds)", steps: colima.running ? [step("colima", ["stop"], 120)] : [])
     }
 
     // GCP actions
@@ -3288,27 +3354,29 @@ struct EnvironmentStrip: View {
     var body: some View {
         let c = model.colima
         let d = model.docker
+        let dockerDesktopInstalled = DockerEngine.dockerDesktopInstalled()
+        let colimaVMTitle: String = c.installed ? "Colima VM" : dockerDesktopInstalled ? "Docker Desktop" : "Colima VM"
         HStack(alignment: .center, spacing: 16) {
             HStack(spacing: 12) {
                 IconBadge(systemName: "desktopcomputer", color: Palette.textSecondary, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Colima VM")
+                    Text(colimaVMTitle)
                         .font(.system(size: 14, weight: .semibold))
-                    Text(colimaSummary(c))
+                    Text(colimaSummary(c, dockerDesktopInstalled: dockerDesktopInstalled))
                         .font(.system(size: 12.5))
                         .foregroundStyle(Palette.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 if c.running {
-                    Button("Stop") { model.stopColima() }
+                    Button("Stop Colima") { model.stopColima() }
                         .buttonStyle(.bordered)
                         .disabled(model.busy)
                         .keyboardTarget("colima.toggle")
-                } else {
-                    Button("Start") { model.startColima() }
+                } else if dockerDesktopInstalled || c.installed {
+                    Button("Start Docker engine") { model.startColima() }
                         .buttonStyle(.bordered)
-                        .disabled(model.busy || !c.installed)
+                        .disabled(model.busy)
                         .keyboardTarget("colima.toggle")
                 }
             }
@@ -3335,14 +3403,17 @@ struct EnvironmentStrip: View {
         .cardStyle(padding: 14)
     }
 
-    private func colimaSummary(_ c: ColimaStatus) -> String {
-        guard c.installed else { return "Not installed" }
+    private func colimaSummary(_ c: ColimaStatus, dockerDesktopInstalled: Bool) -> String {
+        guard c.installed else { return dockerDesktopInstalled ? "Using Docker Desktop" : "Not installed" }
         if !c.running { return "Stopped · start before running either cloud" }
         return "\(c.cpus) CPU · \(capacity(c.memory)) RAM · \(capacity(c.disk)) disk"
     }
 
     private func dockerSummary(_ d: DockerStatus) -> String {
-        if d.reachable { return "Engine \(d.version) · \(d.arch)" }
+        if d.reachable {
+            let engineLabel = d.engine.isEmpty ? "" : "· \(d.engine)"
+            return "Engine \(d.version)\(engineLabel) · \(d.arch)"
+        }
         return d.detail.components(separatedBy: "\n").first ?? d.detail
     }
 
@@ -3843,7 +3914,13 @@ struct CloudLabApp: App {
             print("activity feed: \(activityOK ? "ok" : "FAILED")")
             let projectLinksOK = projectLinksSelfTest()
             print("project links: \(projectLinksOK ? "ok" : "FAILED")")
-            exit(ok && resourcesOK && navOK && sheetKeysOK && runtimeOK && popupKeysOK && activityOK && projectLinksOK ? 0 : 1)
+            let formatOK = formatMiBSelfTest()
+            print("format MiB: \(formatOK ? "ok" : "FAILED")")
+            let themeOK = themeSelfTest()
+            print("theme palette: \(themeOK ? "ok" : "FAILED")")
+            let colorOK = colorHexSelfTest()
+            print("color hex: \(colorOK ? "ok" : "FAILED")")
+            exit(ok && resourcesOK && navOK && sheetKeysOK && runtimeOK && popupKeysOK && activityOK && projectLinksOK && formatOK && themeOK && colorOK ? 0 : 1)
         }
     }
 

@@ -410,6 +410,25 @@ func formatMiB(_ mib: Int) -> String {
     return "\(mib) MB"
 }
 
+func formatMiBSelfTest() -> Bool {
+    func check(_ mib: Int, expected: String, label: String) -> Bool {
+        let got = formatMiB(mib)
+        guard got == expected else { print("FAIL formatMiB \(label): expected '\(expected)' got '\(got)'"); return false }
+        print("PASS formatMiB \(label): \(mib) MB → '\(got)'")
+        return true
+    }
+    var ok = true
+    ok = ok && check(0, expected: "0 MB", label: "zero")
+    ok = ok && check(1, expected: "1 MB", label: "one")
+    ok = ok && check(512, expected: "512 MB", label: "five-twelve")
+    ok = ok && check(1023, expected: "1023 MB", label: "one-thousand-twenty-three")
+    ok = ok && check(1024, expected: "1.0 GB", label: "kilo-one")
+    ok = ok && check(2048, expected: "2.0 GB", label: "kilo-two")
+    ok = ok && check(3584, expected: "3.5 GB", label: "kilo-three-five")
+    ok = ok && check(4096, expected: "4.0 GB", label: "kilo-four")
+    return ok
+}
+
 enum ResourceValues {
     static func localcloudMemoryArg(_ mib: Int) -> String {
         mib % 1024 == 0 ? "\(mib / 1024)g" : "\(mib)m"

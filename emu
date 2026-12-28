@@ -33,6 +33,14 @@ import os; os.replace(tmp, path)' "$ROOT/providers.json" "$1" "$2"
 
 ensure_docker() {
   if docker info >/dev/null 2>&1; then return 0; fi
+  # No Docker daemon running. Try Docker Desktop (macOS): if the app bundle exists,
+  # attempt to bring it to the foreground so its engine becomes reachable.
+  if [ -d "/Applications/Docker.app" ]; then
+    open -a Docker 2>/dev/null || true
+    # Give it a moment; if docker info still fails, fall through to Colima.
+    sleep 2
+    if docker info >/dev/null 2>&1; then return 0; fi
+  fi
   echo "Docker daemon not running; starting colima..."
   colima start --vz-rosetta --cpu 4 --memory 8 --disk 60 >/dev/null 2>&1
 }

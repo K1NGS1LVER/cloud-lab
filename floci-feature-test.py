@@ -112,8 +112,8 @@ def test_health():
 
 
 def test_logs():
-    g = run(["docker", "logs", "--tail", "40", "floci-gcp"], timeout=15)
-    a = run(["docker", "logs", "--tail", "40", "floci-aws"], timeout=15)
+    g = run(["docker", "logs", "--tail", "200", "floci-gcp"], timeout=15)
+    a = run(["docker", "logs", "--tail", "200", "floci-aws"], timeout=15)
     gtext = (g.stdout + g.stderr).strip()
     atext = (a.stdout + a.stderr).strip()
     assert gtext and ("io.flo.gcp" in gtext or "floci-gcp" in gtext.lower() or "Listening" in gtext), gtext[-200:]
