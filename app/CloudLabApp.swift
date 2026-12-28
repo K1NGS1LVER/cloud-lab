@@ -683,10 +683,13 @@ final class AppModel: ObservableObject {
     @Published var showKeyboardHelp = false
     @Published var keyboardSelected: String?
     @Published var manageRuntime: CloudKind?
+    @Published var logsSelected: String?
+    @Published var resetSelected: String = "cancel"
 
     let resourceSheet = ResourceSheetState()
     let runtimeManage = RuntimeManageState()
     var keyboardFrames: [String: CGRect] = [:]
+    private var manageLastGAt: Date?
 
     private var errorLogsText = ""
     private var transientSince: [String: Date] = [:]
@@ -951,6 +954,249 @@ final class AppModel: ObservableObject {
         showResources = true
     }
 
+    // MARK: - Popup keyboard navigation
+
+    func closeRuntimeManagement() {
+        runtimeManage.editingVersion = false
+        manageRuntime = nil
+    }
+
+    func activateManageControl() {
+        guard let cloud = manageRuntime else { return }
+        let state = runtimeManage
+        switch state.selectedControl ?? "version" {
+        case "close":
+            closeRuntimeManagement()
+        case "check":
+            if !state.checking && !busy { checkRuntimeUpdate(cloud) }
+        case "version":
+            state.editingVersion = true
+        case "apply":
+            guard !busy else { return }
+            if let error = setRuntimeVersion(cloud, state.versionInput) {
+                state.checkFailed = true
+                state.checkMessage = error
+            } else {
+                state.editingVersion = false
+                manageRuntime = nil
+            }
+        case "upgrade":
+            guard !busy else { return }
+            upgradeRuntime(cloud)
+            manageRuntime = nil
+        case "reinstall":
+            guard !busy else { return }
+            reinstallRuntime(cloud)
+            manageRuntime = nil
+        default:
+            break
+        }
+    }
+
+    private func handleManageKey(_ event: NSEvent) -> SheetKeyOutcome {
+        guard manageRuntime != nil else { return .pass }
+        let state = runtimeManage
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        let chars = event.characters ?? ""
+        let keyCode = event.keyCode
+        let shift = event.modifierFlags.contains(.shift)
+
+        if state.editingVersion && mods == .command && (event.charactersIgnoringModifiers ?? "").lowercased() == "v" {
+            if let pasted = NSPasteboard.general.string(forType: .string) {
+                let cleaned = pasted.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { state.versionInput += cleaned }
+            }
+            return .handled
+        }
+        if !mods.isEmpty { return .pass }
+
+        if state.editingVersion {
+            if keyCode == 53 {
+                state.editingVersion = false
+                return .handled
+            }
+            if keyCode == 36 || keyCode == 76 {
+                state.editingVersion = false
+                return .handled
+            }
+            if keyCode == 51 || keyCode == 117 {
+                if !state.versionInput.isEmpty { state.versionInput.removeLast() }
+                return .handled
+            }
+            if keyCode == 48 {
+                state.editingVersion = false
+                state.moveSelection(shift ? -1 : 1, wrap: true)
+                return .handled
+            }
+            if keyCode == 125 {
+                state.editingVersion = false
+                state.moveSelection(1)
+                return .handled
+            }
+            if keyCode == 126 {
+                state.editingVersion = false
+                state.moveSelection(-1)
+                return .handled
+            }
+            if !chars.isEmpty && chars.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                state.versionInput += chars
+            }
+            return .handled
+        }
+
+        if keyCode == 53 { return .close }
+        if keyCode == 48 {
+            manageLastGAt = nil
+            state.moveSelection(shift ? -1 : 1, wrap: true)
+            return .handled
+        }
+        if keyCode == 125 {
+            manageLastGAt = nil
+            state.moveSelection(1)
+            return .handled
+        }
+        if keyCode == 126 {
+            manageLastGAt = nil
+            state.moveSelection(-1)
+            return .handled
+        }
+        if keyCode == 123 {
+            manageLastGAt = nil
+            state.moveHorizontal(-1)
+            return .handled
+        }
+        if keyCode == 124 {
+            manageLastGAt = nil
+            state.moveHorizontal(1)
+            return .handled
+        }
+        if keyCode == 36 || keyCode == 76 || keyCode == 49 || chars == " " || chars == "\r" {
+            manageLastGAt = nil
+            activateManageControl()
+            return .handled
+        }
+        switch chars {
+        case "/":
+            manageLastGAt = nil
+            state.selectedControl = "version"
+            state.editingVersion = true
+        case "j":
+            manageLastGAt = nil
+            state.moveSelection(1)
+        case "k":
+            manageLastGAt = nil
+            state.moveSelection(-1)
+        case "h":
+            manageLastGAt = nil
+            state.moveHorizontal(-1)
+        case "l":
+            manageLastGAt = nil
+            state.moveHorizontal(1)
+        case "g":
+            let now = Date()
+            if let t = manageLastGAt, now.timeIntervalSince(t) < 1.0 {
+                manageLastGAt = nil
+                state.selectedControl = RuntimeManageState.controlOrder.first
+            } else {
+                manageLastGAt = now
+            }
+        case "G":
+            manageLastGAt = nil
+            state.selectedControl = RuntimeManageState.controlOrder.last
+        default:
+            manageLastGAt = nil
+        }
+        return .handled
+    }
+
+    var logsSelectedLabel: String? {
+        guard let selected = logsSelected else { return nil }
+        return selected == "copy" ? "Copy" : "Close"
+    }
+
+    private func handleLogsKey(_ event: NSEvent) -> SheetKeyOutcome {
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if !mods.isEmpty { return .pass }
+        let keyCode = event.keyCode
+        let chars = event.characters ?? ""
+        let shift = event.modifierFlags.contains(.shift)
+        let controls = ["copy", "close"]
+
+        if keyCode == 53 { return .close }
+        if keyCode == 48 || keyCode == 125 || keyCode == 126 || keyCode == 123 || keyCode == 124 || chars == "j" || chars == "k" || chars == "h" || chars == "l" {
+            let forward: Bool
+            if keyCode == 48 {
+                forward = !shift
+            } else if keyCode == 125 || keyCode == 124 || chars == "j" || chars == "l" {
+                forward = true
+            } else {
+                forward = false
+            }
+            if let selected = logsSelected, let index = controls.firstIndex(of: selected) {
+                logsSelected = controls[min(max(0, index + (forward ? 1 : -1)), controls.count - 1)]
+            } else {
+                logsSelected = forward ? controls.first : controls.last
+            }
+            return .handled
+        }
+        if keyCode == 36 || keyCode == 76 || keyCode == 49 || chars == " " || chars == "\r" {
+            let selected = logsSelected ?? "copy"
+            if selected == "close" { return .close }
+            if selected == "copy" && !logsLoading && !logsText.isEmpty {
+                copyLogs()
+            }
+            return .handled
+        }
+        if chars == "G" {
+            logsSelected = "close"
+            return .handled
+        }
+        if chars == "g" {
+            logsSelected = "copy"
+            return .handled
+        }
+        return .handled
+    }
+
+    var resetSelectedLabel: String {
+        resetSelected == "reset" ? "Reset data" : "Cancel"
+    }
+
+    private func handleResetKey(_ event: NSEvent) -> SheetKeyOutcome {
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if !mods.isEmpty { return .pass }
+        let keyCode = event.keyCode
+        let chars = event.characters ?? ""
+        let shift = event.modifierFlags.contains(.shift)
+
+        if keyCode == 53 { return .close }
+        if keyCode == 48 || keyCode == 125 || keyCode == 126 || keyCode == 123 || keyCode == 124 || chars == "j" || chars == "k" || chars == "h" || chars == "l" {
+            let towardReset: Bool
+            if keyCode == 48 {
+                towardReset = !shift
+            } else if keyCode == 125 || keyCode == 124 || chars == "j" || chars == "l" {
+                towardReset = true
+            } else {
+                towardReset = false
+            }
+            resetSelected = towardReset ? "reset" : "cancel"
+            return .handled
+        }
+        if keyCode == 36 || keyCode == 76 || keyCode == 49 || chars == " " || chars == "\r" {
+            if resetSelected == "reset" { confirmPendingReset() } else { pendingReset = nil }
+            return .handled
+        }
+        if chars == "G" {
+            resetSelected = "reset"
+            return .handled
+        }
+        if chars == "g" {
+            resetSelected = "cancel"
+            return .handled
+        }
+        return .handled
+    }
+
     // MARK: - Runtime management
 
     func openRuntimeManagement(_ cloud: CloudKind) {
@@ -1166,7 +1412,35 @@ final class AppModel: ObservableObject {
             }
             return event
         }
-        if showLogs || pendingReset != nil || manageRuntime != nil { return event }
+        if showLogs || pendingReset != nil || manageRuntime != nil {
+            if manageRuntime != nil {
+                switch handleManageKey(event) {
+                case .handled: return nil
+                case .close:
+                    closeRuntimeManagement()
+                    return nil
+                case .pass: return event
+                }
+            }
+            if pendingReset != nil {
+                switch handleResetKey(event) {
+                case .handled: return nil
+                case .close:
+                    pendingReset = nil
+                    return nil
+                case .pass: return event
+                }
+            }
+            if showLogs {
+                switch handleLogsKey(event) {
+                case .handled: return nil
+                case .close:
+                    showLogs = false
+                    return nil
+                case .pass: return event
+                }
+            }
+        }
         guard let window = NSApp.keyWindow, window.title == "Cloud Lab", window.sheetParent == nil else { return event }
         if !mods.isEmpty { return event }
         return handleMainKey(event)
@@ -1723,6 +1997,10 @@ struct ContentView: View {
                     .onTapGesture { model.showKeyboardHelp = false }
                 KeyboardHelpCard(onClose: { model.showKeyboardHelp = false })
             }
+
+            if model.pendingReset != nil {
+                resetConfirmation
+            }
         }
         .coordinateSpace(name: "cloudlab-main")
         .onPreferenceChange(KeyboardFrameKey.self) { frames in
@@ -1738,18 +2016,55 @@ struct ContentView: View {
         .sheet(item: $model.manageRuntime) { cloud in
             RuntimeManagementSheet().environmentObject(model).environmentObject(model.runtimeManage)
         }
-        .alert(resetAlertTitle, isPresented: resetAlertBinding) {
-            Button("Cancel", role: .cancel) { model.pendingReset = nil }
-                .keyboardShortcut(.cancelAction)
-            Button("Reset data", role: .destructive) { model.confirmPendingReset() }
-                .keyboardShortcut(.defaultAction)
-        } message: {
-            Text(resetAlertMessage)
-        }
     }
 
-    private var resetAlertBinding: Binding<Bool> {
-        Binding(get: { model.pendingReset != nil }, set: { if !$0 { model.pendingReset = nil } })
+    private var resetConfirmation: some View {
+        ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+                .onTapGesture { model.pendingReset = nil }
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    IconBadge(systemName: "exclamationmark.triangle.fill", color: .red)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(resetAlertTitle)
+                            .font(.system(size: 15, weight: .semibold))
+                        Text("This cannot be undone.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Text(resetAlertMessage)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button("Cancel") { model.pendingReset = nil }
+                        .buttonStyle(.bordered)
+                        .vimFocusRing(model.resetSelected == "cancel")
+                    Button("Reset data", role: .destructive) { model.confirmPendingReset() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .vimFocusRing(model.resetSelected == "reset")
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "keyboard")
+                    Text("j/k or Tab move · Enter/Space activate · Esc cancel")
+                    Spacer(minLength: 8)
+                    Text("Selected: \(model.resetSelectedLabel)")
+                        .foregroundStyle(Color.accentColor)
+                }
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(.secondary)
+            }
+            .padding(18)
+            .frame(width: 460)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 10)
+            .onAppear { model.resetSelected = "cancel" }
+        }
     }
 
     private var resetAlertTitle: String {
@@ -2303,11 +2618,13 @@ struct LogsSheet: View {
                 .disabled(model.logsLoading || model.logsText.isEmpty)
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .help("Copy logs (⇧⌘C)")
+                .vimFocusRing(model.logsSelected == "copy")
                 Button("Close") {
                     model.showLogs = false
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.cancelAction)
+                .vimFocusRing(model.logsSelected == "close")
             }
             .padding(16)
 
@@ -2345,8 +2662,26 @@ struct LogsSheet: View {
                     }
                 }
             }
+
+            Divider()
+            HStack(spacing: 6) {
+                Image(systemName: "keyboard")
+                Text("j/k select · h/l side · Enter/Space activate · Esc close")
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if let label = model.logsSelectedLabel {
+                    Text("Selected: \(label)")
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                }
+            }
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
-        .frame(minWidth: 760, idealWidth: 820, minHeight: 480, idealHeight: 560)
+        .frame(minWidth: 760, idealWidth: 820, minHeight: 500, idealHeight: 580)
+        .onAppear { model.logsSelected = nil }
     }
 }
 
@@ -2416,7 +2751,9 @@ struct CloudLabApp: App {
             print("resource sheet keys: \(sheetKeysOK ? "ok" : "FAILED")")
             let runtimeOK = runtimeUpgradeSelfTest()
             print("runtime management: \(runtimeOK ? "ok" : "FAILED")")
-            exit(ok && resourcesOK && navOK && sheetKeysOK && runtimeOK ? 0 : 1)
+            let popupKeysOK = runtimeManageKeyboardSelfTest()
+            print("popup keys: \(popupKeysOK ? "ok" : "FAILED")")
+            exit(ok && resourcesOK && navOK && sheetKeysOK && runtimeOK && popupKeysOK ? 0 : 1)
         }
     }
 

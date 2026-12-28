@@ -75,6 +75,16 @@ extension View {
     func keyboardTarget(_ id: String) -> some View {
         modifier(KeyboardTargetModifier(id: id))
     }
+
+    func vimFocusRing(_ selected: Bool, radius: CGFloat = 9) -> some View {
+        overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                .padding(-3)
+                .opacity(selected ? 1 : 0)
+                .allowsHitTesting(false)
+        )
+    }
 }
 
 struct KeyboardHelpCard: View {
@@ -114,8 +124,11 @@ struct KeyboardHelpCard: View {
             ("⇧⌘C", "Copy logs in the logs sheet"),
             ("⌘⇧U", "Check runtime updates"),
             ("⌘U / ⇧⌘R", "Upgrade / reinstall runtime (manage sheet)"),
+            ("j/k · h/l", "Navigate runtime / logs popups"),
+            ("Enter / Space", "Activate selected popup control"),
+            ("/", "Edit version field (manage sheet)"),
             ("Esc", "Close logs, help, or confirmation"),
-            ("Tab", "Move between buttons in alerts/sheets"),
+            ("Tab", "Cycle controls in popups"),
             ("⌘Q", "Quit Cloud Lab")
         ])
     ]
@@ -171,7 +184,7 @@ struct KeyboardHelpCard: View {
             .padding(16)
             Spacer(minLength: 0)
         }
-        .frame(width: 880, height: 410)
+        .frame(width: 880, height: 480)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(Color(nsColor: .controlBackgroundColor))

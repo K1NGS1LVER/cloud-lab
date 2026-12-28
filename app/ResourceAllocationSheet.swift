@@ -716,7 +716,7 @@ private struct ResourceRowView: View {
     }
 }
 
-private func syntheticKeyEvent(_ chars: String, code: UInt16, shift: Bool = false, command: Bool = false) -> NSEvent {
+func syntheticKeyEvent(_ chars: String, code: UInt16, shift: Bool = false, command: Bool = false) -> NSEvent {
     var flags: NSEvent.ModifierFlags = []
     if shift { flags.insert(.shift) }
     if command { flags.insert(.command) }

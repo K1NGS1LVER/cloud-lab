@@ -169,6 +169,11 @@ final class RuntimeManageState: ObservableObject {
     @Published var checkMessage: String?
     @Published var checkFailed = false
     @Published var checking = false
+    @Published var selectedControl: String? = "version"
+    @Published var editingVersion = false
+
+    static let controlOrder = ["close", "check", "version", "apply", "upgrade", "reinstall"]
+    static let controlRows = [["version", "apply"], ["upgrade", "reinstall"]]
 
     func prepare(for cloud: CloudKind) {
         self.cloud = cloud
@@ -180,6 +185,48 @@ final class RuntimeManageState: ObservableObject {
         checkMessage = nil
         checkFailed = false
         checking = false
+        selectedControl = "version"
+        editingVersion = false
+    }
+
+    func moveSelection(_ delta: Int, wrap: Bool = false) {
+        let order = RuntimeManageState.controlOrder
+        guard let selected = selectedControl, let index = order.firstIndex(of: selected) else {
+            selectedControl = delta >= 0 ? order.first : order.last
+            return
+        }
+        var next = index + delta
+        if wrap {
+            next = ((next % order.count) + order.count) % order.count
+        } else {
+            next = min(max(0, next), order.count - 1)
+        }
+        selectedControl = order[next]
+    }
+
+    func moveHorizontal(_ delta: Int) {
+        guard let selected = selectedControl else {
+            selectedControl = "version"
+            return
+        }
+        for row in RuntimeManageState.controlRows where row.contains(selected) {
+            guard let index = row.firstIndex(of: selected) else { return }
+            let next = min(max(0, index + delta), row.count - 1)
+            selectedControl = row[next]
+            return
+        }
+    }
+
+    var selectedLabel: String {
+        switch selectedControl ?? "version" {
+        case "close": return "Close"
+        case "check": return "Check for updates"
+        case "version": return editingVersion ? "Version field · editing" : "Version field"
+        case "apply": return "Apply version"
+        case "upgrade": return "Upgrade to latest"
+        case "reinstall": return "Reinstall current image"
+        default: return ""
+        }
     }
 
     func applyInspection(_ info: RuntimeInspection, cachedLatest: String?) {
@@ -213,7 +260,6 @@ final class RuntimeManageState: ObservableObject {
 struct RuntimeManagementSheet: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var state: RuntimeManageState
-    @Environment(\.dismiss) private var dismiss
 
     private var cloud: CloudKind { state.cloud }
     private var runtimeName: String { cloud.runtimeName }
@@ -235,10 +281,13 @@ struct RuntimeManagementSheet: View {
             Divider()
             HStack(spacing: 6) {
                 Image(systemName: "keyboard")
-                Text("Esc close · ⌘⇧U check · ⌘U upgrade · ⇧⌘R reinstall · ⌘↩ apply version · Tab moves to the version field")
+                Text("j/k move · h/l side · Enter/Space activate · / edit version · Esc close")
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                Text("Selected: \(state.selectedLabel)")
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
             }
             .font(.system(size: 10, weight: .medium))
             .foregroundStyle(.secondary)
@@ -259,9 +308,9 @@ struct RuntimeManagementSheet: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Close") { dismiss() }
+            Button("Close") { trigger("close") }
                 .buttonStyle(.bordered)
-                .keyboardShortcut(.cancelAction)
+                .vimFocusRing(state.selectedControl == "close")
         }
         .padding(16)
     }
@@ -319,7 +368,7 @@ struct RuntimeManagementSheet: View {
                 }
                 Spacer()
                 Button {
-                    model.checkRuntimeUpdate(cloud)
+                    trigger("check")
                 } label: {
                     if state.checking {
                         HStack(spacing: 6) {
@@ -333,6 +382,7 @@ struct RuntimeManagementSheet: View {
                 .buttonStyle(.bordered)
                 .disabled(state.checking || model.busy)
                 .keyboardShortcut("u", modifiers: [.command, .shift])
+                .vimFocusRing(state.selectedControl == "check")
             }
             if let message = state.checkMessage {
                 Label(message, systemImage: state.checkFailed ? "exclamationmark.triangle.fill" : "info.circle.fill")
@@ -355,16 +405,44 @@ struct RuntimeManagementSheet: View {
             Text("Use a specific version")
                 .font(.system(size: 12, weight: .semibold))
             HStack(spacing: 8) {
-                TextField("Tag or image reference", text: $state.versionInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12, design: .monospaced))
-                    .disabled(model.busy)
+                HStack(spacing: 1) {
+                    if state.versionInput.isEmpty && !state.editingVersion {
+                        Text("Tag or image reference")
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(state.versionInput)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(.primary)
+                        if state.editingVersion {
+                            Text("▏")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(state.selectedControl == "version" ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: state.selectedControl == "version" ? 2 : 1)
+                )
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    state.selectedControl = "version"
+                    state.editingVersion = true
+                }
+
                 Button("Apply version") {
-                    applyVersion()
+                    trigger("apply")
                 }
                 .buttonStyle(.bordered)
                 .disabled(state.versionInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
                 .keyboardShortcut(.return, modifiers: .command)
+                .vimFocusRing(state.selectedControl == "apply")
             }
             Text(examples)
                 .font(.system(size: 10.5))
@@ -376,8 +454,7 @@ struct RuntimeManagementSheet: View {
     private var actionRow: some View {
         HStack(spacing: 10) {
             Button {
-                model.upgradeRuntime(cloud)
-                dismiss()
+                trigger("upgrade")
             } label: {
                 Label("Upgrade to latest", systemImage: "arrow.up.circle.fill")
             }
@@ -385,10 +462,10 @@ struct RuntimeManagementSheet: View {
             .disabled(model.busy)
             .keyboardShortcut("u", modifiers: .command)
             .help("Updates the CLI (LocalCloud) and moves the runtime to the newest image, rolling back if it fails. Shortcut: ⌘U")
+            .vimFocusRing(state.selectedControl == "upgrade")
 
             Button {
-                model.reinstallRuntime(cloud)
-                dismiss()
+                trigger("reinstall")
             } label: {
                 Label("Reinstall current image", systemImage: "arrow.clockwise")
             }
@@ -396,17 +473,14 @@ struct RuntimeManagementSheet: View {
             .disabled(model.busy)
             .keyboardShortcut("r", modifiers: [.command, .shift])
             .help("Pulls the current image again and recreates the runtime container. Data volumes are kept. Shortcut: ⇧⌘R")
+            .vimFocusRing(state.selectedControl == "reinstall")
             Spacer()
         }
     }
 
-    private func applyVersion() {
-        if let error = model.setRuntimeVersion(cloud, state.versionInput) {
-            state.checkFailed = true
-            state.checkMessage = error
-            return
-        }
-        dismiss()
+    private func trigger(_ control: String) {
+        state.selectedControl = control
+        model.activateManageControl()
     }
 }
 
@@ -458,6 +532,42 @@ struct RuntimeManageMenu: View {
         .help("Manage \(cloud.runtimeName): updates, reinstall, version")
         .accessibilityLabel("Manage \(cloud.runtimeName)")
     }
+}
+
+func runtimeManageKeyboardSelfTest() -> Bool {
+    let state = RuntimeManageState()
+    state.prepare(for: .aws)
+    guard state.selectedControl == "version", !state.editingVersion else { return false }
+    state.moveSelection(1)
+    guard state.selectedControl == "apply" else { return false }
+    state.moveSelection(1)
+    guard state.selectedControl == "upgrade" else { return false }
+    state.moveHorizontal(1)
+    guard state.selectedControl == "reinstall" else { return false }
+    state.moveHorizontal(-1)
+    guard state.selectedControl == "upgrade" else { return false }
+    state.moveSelection(-1)
+    guard state.selectedControl == "apply" else { return false }
+    state.moveHorizontal(-1)
+    guard state.selectedControl == "version" else { return false }
+    state.moveSelection(-1)
+    guard state.selectedControl == "check" else { return false }
+    state.moveSelection(-1)
+    guard state.selectedControl == "close" else { return false }
+    state.moveSelection(-1)
+    guard state.selectedControl == "close" else { return false }
+    state.selectedControl = "check"
+    state.moveHorizontal(1)
+    guard state.selectedControl == "check" else { return false }
+    state.selectedControl = "reinstall"
+    state.moveSelection(1, wrap: true)
+    guard state.selectedControl == "close" else { return false }
+    state.selectedControl = "version"
+    state.editingVersion = true
+    guard state.selectedLabel.contains("editing") else { return false }
+    state.editingVersion = false
+    guard state.selectedLabel == "Version field" else { return false }
+    return true
 }
 
 func runtimeUpgradeSelfTest() -> Bool {
