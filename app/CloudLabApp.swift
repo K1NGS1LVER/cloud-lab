@@ -667,6 +667,9 @@ enum ResetTarget {
 final class AppModel: ObservableObject {
     @Published var snapshot: Snapshot?
     @Published var refreshing = false
+    @Published var showRefreshSpinner = false
+    @Published var showGCPServices = false
+    @Published var showAWSServices = false
     @Published var busy = false
     @Published var busyLabel = ""
     @Published var message: String?
@@ -747,15 +750,17 @@ final class AppModel: ObservableObject {
         return parts.joined(separator: "  ·  ")
     }
 
-    func refresh() {
+    func refresh(manual: Bool = false) {
         guard !refreshing, !busy else { return }
         refreshing = true
+        showRefreshSpinner = manual
         let env = self.env
         DispatchQueue.global(qos: .userInitiated).async {
             let snap = Probe.collect(env: env)
             DispatchQueue.main.async {
                 self.snapshot = snap
                 self.refreshing = false
+                self.showRefreshSpinner = false
                 self.evaluateProblems(snap)
             }
         }
@@ -1331,9 +1336,21 @@ final class AppModel: ObservableObject {
         return mainKeyboardTargets().first(where: { $0.id == sel })?.label
     }
 
+    func toggleServices(_ cloud: CloudKind) {
+        if cloud == .gcp {
+            let next = !showGCPServices
+            showGCPServices = next
+            if next { showAWSServices = false }
+        } else {
+            let next = !showAWSServices
+            showAWSServices = next
+            if next { showGCPServices = false }
+        }
+    }
+
     func mainKeyboardTargets() -> [KeyboardTarget] {
         var targets: [KeyboardTarget] = []
-        targets.append(KeyboardTarget(id: "refresh", label: "Refresh status") { [weak self] in self?.refresh() })
+        targets.append(KeyboardTarget(id: "refresh", label: "Refresh status") { [weak self] in self?.refresh(manual: true) })
         targets.append(KeyboardTarget(id: "menu", label: "Resource allocation") { [weak self] in self?.openResources() })
         if !busy && messageIsError, errorLogsTitle != nil {
             targets.append(KeyboardTarget(id: "errorLogs", label: "View error logs") { [weak self] in self?.showErrorLogs() })
@@ -1342,20 +1359,14 @@ final class AppModel: ObservableObject {
             let label = (problem.target == nil ? "Details" : "View logs") + ": " + problem.title
             targets.append(KeyboardTarget(id: "problem.\(problem.id)", label: label) { [weak self] in self?.showProblem(problem) })
         }
-        if !(busy || everythingRunning) {
+        if !busy && !everythingRunning {
             targets.append(KeyboardTarget(id: "startAll", label: "Start Everything") { [weak self] in self?.startAll() })
         }
-        if !(busy || !anyActive) {
+        if !busy && anyActive {
             targets.append(KeyboardTarget(id: "stopAll", label: "Stop Everything") { [weak self] in self?.stopAll() })
         }
         if !busy {
             targets.append(KeyboardTarget(id: "health", label: "Health check") { [weak self] in self?.runHealthCheck() })
-        }
-        if !busy && colima.installed {
-            targets.append(KeyboardTarget(id: "colima.toggle", label: colima.running ? "Stop Colima" : "Start Colima") { [weak self] in
-                guard let self else { return }
-                if self.colima.running { self.stopColima() } else { self.startColima() }
-            })
         }
         if !busy {
             targets.append(KeyboardTarget(id: "gcp.manage", label: "Manage LocalCloud (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.gcp) })
@@ -1369,6 +1380,10 @@ final class AppModel: ObservableObject {
                 targets.append(KeyboardTarget(id: "gcp.start", label: "Start LocalCloud") { [weak self] in self?.startGCP() })
             }
             targets.append(KeyboardTarget(id: "gcp.logs", label: "LocalCloud logs") { [weak self] in self?.openLogs(.localCloud) })
+            targets.append(KeyboardTarget(id: "gcp.services", label: showGCPServices ? "Hide LocalCloud services" : "Show LocalCloud services") { [weak self] in self?.toggleServices(.gcp) })
+            if gcp.installed && docker.reachable {
+                targets.append(KeyboardTarget(id: "gcp.reset", label: "Reset LocalCloud data") { [weak self] in self?.pendingReset = .localCloud })
+            }
             targets.append(KeyboardTarget(id: "aws.manage", label: "Manage LocalStack (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.aws) })
             if awsActive {
                 targets.append(KeyboardTarget(id: "aws.stop", label: "Stop LocalStack") { [weak self] in self?.stopAWS() })
@@ -1377,12 +1392,16 @@ final class AppModel: ObservableObject {
                 targets.append(KeyboardTarget(id: "aws.start", label: "Start LocalStack") { [weak self] in self?.startAWS() })
             }
             targets.append(KeyboardTarget(id: "aws.logs", label: "LocalStack logs") { [weak self] in self?.openLogs(.localStack) })
+            targets.append(KeyboardTarget(id: "aws.services", label: showAWSServices ? "Hide LocalStack services" : "Show LocalStack services") { [weak self] in self?.toggleServices(.aws) })
+            if aws.containerExists && docker.reachable {
+                targets.append(KeyboardTarget(id: "aws.reset", label: "Reset LocalStack data") { [weak self] in self?.pendingReset = .localStack })
+            }
         }
-        if !busy && gcp.installed && docker.reachable {
-            targets.append(KeyboardTarget(id: "gcp.reset", label: "Reset LocalCloud data") { [weak self] in self?.pendingReset = .localCloud })
-        }
-        if !busy && aws.containerExists && docker.reachable {
-            targets.append(KeyboardTarget(id: "aws.reset", label: "Reset LocalStack data") { [weak self] in self?.pendingReset = .localStack })
+        if !busy && colima.installed {
+            targets.append(KeyboardTarget(id: "colima.toggle", label: colima.running ? "Stop Colima" : "Start Colima") { [weak self] in
+                guard let self else { return }
+                if self.colima.running { self.stopColima() } else { self.startColima() }
+            })
         }
         targets.append(KeyboardTarget(id: "terminal.new", label: "New terminal") { [weak self] in self?.openTerminal() })
         targets.append(KeyboardTarget(id: "terminal.copy", label: "Copy terminal setup command") { [weak self] in self?.copyEnv() })
@@ -1841,14 +1860,14 @@ struct CardStyle: ViewModifier {
             .padding(padding)
             .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
             .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color(nsColor: .controlBackgroundColor))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 3)
+            .shadow(color: Color.black.opacity(0.035), radius: 6, x: 0, y: 2)
     }
 }
 
@@ -1863,15 +1882,15 @@ struct StatusBadge: View {
     var overrideText: String? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(state.color).frame(width: 7, height: 7)
+        HStack(spacing: 5) {
+            Circle().fill(state.color).frame(width: 6, height: 6)
             Text(overrideText ?? state.label)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(state.color)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(state.color.opacity(0.13)))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(state.color.opacity(0.12)))
         .fixedSize()
     }
 }
@@ -1894,30 +1913,30 @@ struct IconBadge: View {
 
 struct ChipGrid: View {
     let chips: [ServiceChip]
-    private let columns = [GridItem(.adaptive(minimum: 118), spacing: 6, alignment: .leading)]
+    private let columns = [GridItem(.adaptive(minimum: 112), spacing: 6, alignment: .leading)]
 
     var body: some View {
         LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
             ForEach(chips) { chip in
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Circle()
                         .fill(chip.open ? Color.green : Color.gray.opacity(0.4))
-                        .frame(width: 6, height: 6)
+                        .frame(width: 5, height: 5)
                     Text(chip.name)
                         .font(.system(size: 11, weight: .medium))
                         .lineLimit(1)
                     if !chip.sublabel.isEmpty {
                         Spacer(minLength: 2)
                         Text(chip.sublabel)
-                            .font(.system(size: 10, weight: .regular, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                            .foregroundStyle(.tertiary)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.045)))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.05), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.035)))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.04), lineWidth: 1))
                 .help(chip.open ? "\(chip.name) is listening on 127.0.0.1:\(chip.port)" : "\(chip.name) is not available (port \(chip.port))")
             }
         }
@@ -1926,15 +1945,18 @@ struct ChipGrid: View {
 
 struct SectionHeader: View {
     let title: String
-    let subtitle: String
+    var subtitle: String = ""
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
-            Text(subtitle)
-                .font(.system(size: 12))
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
             Spacer()
         }
         .padding(.top, 2)
@@ -1949,7 +1971,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color.accentColor.opacity(0.10), Color.clear],
+                colors: [Color.accentColor.opacity(0.07), Color.clear],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -1957,7 +1979,7 @@ struct ContentView: View {
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 18) {
                         header
                         if model.busy || model.message != nil {
                             banner
@@ -1966,20 +1988,17 @@ struct ContentView: View {
                             problemsBanner
                         }
                         quickActions
-                        SectionHeader(title: "Dependencies", subtitle: "What the local clouds need to run")
-                        HStack(alignment: .top, spacing: 14) {
-                            ColimaCard()
-                            DockerCard()
-                        }
-                        SectionHeader(title: "Cloud runtimes", subtitle: "Start, stop, restart and inspect each cloud")
+                        SectionHeader(title: "Cloud runtimes")
                         HStack(alignment: .top, spacing: 14) {
                             LocalCloudCard()
                             LocalStackCard()
                         }
+                        SectionHeader(title: "Environment")
+                        EnvironmentStrip()
                         TerminalCard()
                         footer
                     }
-                    .padding(22)
+                    .padding(24)
                 }
                 .onChange(of: model.keyboardSelected) { _, newID in
                     guard let newID else { return }
@@ -2078,57 +2097,56 @@ struct ContentView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(
                         LinearGradient(
-                            colors: [Color(red: 0.20, green: 0.46, blue: 0.98), Color(red: 0.33, green: 0.24, blue: 0.86)],
+                            colors: [Color(red: 0.20, green: 0.46, blue: 0.98), Color(red: 0.28, green: 0.34, blue: 0.84)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                 Image(systemName: "cloud.fill")
-                    .font(.system(size: 23, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
             }
-            .frame(width: 52, height: 52)
-            .shadow(color: Color.accentColor.opacity(0.25), radius: 8, x: 0, y: 4)
+            .frame(width: 44, height: 44)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text("Cloud Lab")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                Text("Local GCP + AWS control room")
-                    .font(.system(size: 13))
+                    .font(.system(size: 23, weight: .bold, design: .rounded))
+                Text("Local GCP and AWS emulators")
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
 
             Spacer()
 
-            if model.refreshing {
+            if model.refreshing && (model.snapshot == nil || model.showRefreshSpinner) {
                 ProgressView().controlSize(.small).help("Refreshing status")
             }
 
-            HStack(spacing: 7) {
-                Circle().fill(model.overallColor).frame(width: 8, height: 8)
+            HStack(spacing: 6) {
+                Circle().fill(model.overallColor).frame(width: 7, height: 7)
                 Text(model.overallText)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(model.overallColor)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(model.overallColor.opacity(0.13)))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(model.overallColor.opacity(0.12)))
             .fixedSize()
 
             Button {
-                model.refresh()
+                model.refresh(manual: true)
             } label: {
                 Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(.borderless)
-            .background(Circle().fill(Color.primary.opacity(0.05)))
+            .background(Circle().fill(Color.primary.opacity(0.045)))
             .disabled(model.refreshing || model.busy)
             .help("Refresh status now")
             .accessibilityLabel("Refresh status")
@@ -2142,14 +2160,14 @@ struct ContentView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .frame(width: 28, height: 28)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .focusEffectDisabled()
             .fixedSize()
-            .background(Circle().fill(Color.primary.opacity(0.05)))
+            .background(Circle().fill(Color.primary.opacity(0.045)))
             .help("More actions")
             .accessibilityLabel("More actions")
             .keyboardTarget("menu")
@@ -2235,30 +2253,46 @@ struct ContentView: View {
     }
 
     private var quickActions: some View {
-        HStack(spacing: 10) {
-            Button {
-                model.startAll()
-            } label: {
-                Label("Start Everything", systemImage: "play.fill")
-                    .frame(minWidth: 132)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(model.busy || model.everythingRunning)
-            .help("Starts Colima (if needed), LocalStack and LocalCloud")
-            .keyboardTarget("startAll")
+        HStack(spacing: 8) {
+            if model.everythingRunning {
+                Button {
+                    model.stopAll()
+                } label: {
+                    Label("Stop Everything", systemImage: "stop.fill")
+                        .frame(minWidth: 124)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .disabled(model.busy)
+                .help("Stops LocalCloud, LocalStack and the Colima VM. Data is kept.")
+                .keyboardTarget("stopAll")
+            } else {
+                Button {
+                    model.startAll()
+                } label: {
+                    Label("Start Everything", systemImage: "play.fill")
+                        .frame(minWidth: 132)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(model.busy)
+                .help("Starts Colima (if needed), LocalStack and LocalCloud")
+                .keyboardTarget("startAll")
 
-            Button {
-                model.stopAll()
-            } label: {
-                Label("Stop Everything", systemImage: "stop.fill")
-                    .frame(minWidth: 124)
+                if model.anyActive {
+                    Button {
+                        model.stopAll()
+                    } label: {
+                        Label("Stop Everything", systemImage: "stop.fill")
+                            .frame(minWidth: 124)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .disabled(model.busy)
+                    .help("Stops LocalCloud, LocalStack and the Colima VM. Data is kept.")
+                    .keyboardTarget("stopAll")
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .disabled(model.busy || !model.anyActive)
-            .help("Stops LocalCloud, LocalStack and the Colima VM. Data is kept.")
-            .keyboardTarget("stopAll")
 
             Button {
                 model.runHealthCheck()
@@ -2272,42 +2306,24 @@ struct ContentView: View {
             .keyboardTarget("health")
 
             Spacer()
-
-            VStack(alignment: .trailing, spacing: 1) {
-                Text("Auto-refresh every 2.5 s")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                if !model.versionsText.isEmpty {
-                    Text(model.versionsText)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
         }
     }
 
     private var footer: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "keyboard")
-                Text("j/k move · h/l side · Enter activate · / search resources · ? shortcuts")
+        HStack(spacing: 12) {
+            Image(systemName: "keyboard")
+            Text("j/k h/l move   Enter activate   / search   ? help")
+                .lineLimit(1)
+            if let label = model.keyboardSelectedLabel {
+                Text("Selected: \(label)")
+                    .foregroundStyle(Color.accentColor)
                     .lineLimit(1)
-                Spacer()
-                if let label = model.keyboardSelectedLabel {
-                    Text("Selected: \(label)")
-                        .foregroundStyle(Color.accentColor)
-                        .lineLimit(1)
-                }
             }
-            .font(.system(size: 11, weight: .medium))
-            HStack(spacing: 6) {
-                Image(systemName: "internaldrive")
-                Text("State persists in Docker volumes: localcloud-data · localstack_data")
-                Spacer()
-                Text("No cloud accounts or billing used")
-            }
-            .font(.system(size: 11))
+            Spacer()
+            Text("Updates every 2.5 s")
+            Text("Local only · no billing")
         }
+        .font(.system(size: 10.5, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 4)
         .padding(.bottom, 2)
@@ -2316,31 +2332,29 @@ struct ContentView: View {
 
 // MARK: - Cards
 
-struct ColimaCard: View {
+struct EnvironmentStrip: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         let c = model.colima
-        let state: ComponentState = c.installed ? (c.running ? .running : .stopped) : .notInstalled
-        VStack(alignment: .leading, spacing: 10) {
+        let d = model.docker
+        let colimaState: ComponentState = c.installed ? (c.running ? .running : .stopped) : .notInstalled
+        let dockerState: ComponentState = d.reachable ? .running : .blocked
+        HStack(alignment: .center, spacing: 16) {
             HStack(spacing: 10) {
                 IconBadge(systemName: "desktopcomputer", color: Color(red: 0.39, green: 0.40, blue: 0.94))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Colima")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("Docker VM on macOS")
-                        .font(.system(size: 11))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 7) {
+                        Text("Colima VM")
+                            .font(.system(size: 13, weight: .semibold))
+                        StatusBadge(state: colimaState)
+                    }
+                    Text(colimaSummary(c))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Spacer()
-                StatusBadge(state: state)
-            }
-            Text(c.detail)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
+                Spacer(minLength: 8)
                 if c.running {
                     Button("Stop") { model.stopColima() }
                         .buttonStyle(.bordered)
@@ -2352,49 +2366,46 @@ struct ColimaCard: View {
                         .disabled(model.busy || !c.installed)
                         .keyboardTarget("colima.toggle")
                 }
-                Text(c.running ? "Required by both cloud runtimes" : "Start this before either cloud")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Spacer()
             }
-            .controlSize(.regular)
-        }
-        .cardStyle(minHeight: 138)
-    }
-}
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-struct DockerCard: View {
-    @EnvironmentObject var model: AppModel
+            Divider().frame(height: 38)
 
-    var body: some View {
-        let d = model.docker
-        let state: ComponentState = d.reachable ? .running : .blocked
-        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 IconBadge(systemName: "shippingbox.fill", color: Color(red: 0.10, green: 0.56, blue: 0.86))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Docker Engine")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("Container runtime")
-                        .font(.system(size: 11))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 7) {
+                        Text("Docker Engine")
+                            .font(.system(size: 13, weight: .semibold))
+                        StatusBadge(state: dockerState, overrideText: d.reachable ? "Reachable" : "Offline")
+                    }
+                    Text(dockerSummary(d))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
-                Spacer()
-                StatusBadge(state: state, overrideText: d.reachable ? "Reachable" : "Offline")
+                Spacer(minLength: 0)
             }
-            Text(d.detail)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            HStack(spacing: 8) {
-                Text(d.reachable ? "Managed by Colima. LocalCloud and LocalStack use it." : "Waiting for the Colima VM to start.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .cardStyle(minHeight: 138)
+        .cardStyle(padding: 12)
+    }
+
+    private func colimaSummary(_ c: ColimaStatus) -> String {
+        guard c.installed else { return "Not installed" }
+        if !c.running { return "Stopped · start before running either cloud" }
+        return "\(c.cpus) CPU · \(capacity(c.memory)) RAM · \(capacity(c.disk)) disk"
+    }
+
+    private func dockerSummary(_ d: DockerStatus) -> String {
+        if d.reachable { return "Engine \(d.version) · \(d.arch)" }
+        return d.detail.components(separatedBy: "\n").first ?? d.detail
+    }
+
+    private func capacity(_ bytes: Int) -> String {
+        let gb = Double(bytes) / 1_073_741_824.0
+        guard gb > 0 else { return "?" }
+        return gb == gb.rounded() ? "\(Int(gb)) GB" : String(format: "%.1f GB", gb)
     }
 }
 
@@ -2408,10 +2419,10 @@ struct LocalCloudCard: View {
             HStack(spacing: 10) {
                 IconBadge(systemName: "cloud.fill", color: Color(red: 0.16, green: 0.45, blue: 0.96))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("GCP · LocalCloud")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("Google Cloud runtime")
-                        .font(.system(size: 11))
+                    Text("GCP")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("LocalCloud" + (g.version.isEmpty ? "" : " \(g.version)"))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -2420,12 +2431,32 @@ struct LocalCloudCard: View {
                 StatusBadge(state: g.state)
             }
 
-            Text(g.detail)
+            Text(gcpSummary(g))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
+                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            ChipGrid(chips: g.chips)
+            Button {
+                model.toggleServices(.gcp)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: model.showGCPServices ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .frame(width: 10)
+                    Text(model.showGCPServices ? "Hide services" : "Show services")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardTarget("gcp.services")
+
+            if model.showGCPServices {
+                ChipGrid(chips: g.chips)
+            }
 
             Spacer(minLength: 0)
 
@@ -2473,11 +2504,19 @@ struct LocalCloudCard: View {
                 .buttonStyle(.bordered)
                 .disabled(model.busy || !g.installed || !model.docker.reachable)
                 .help("Reset LocalCloud project data…")
+                .accessibilityLabel("Reset LocalCloud data")
                 .keyboardTarget("gcp.reset")
             }
             .disabled(model.busy)
         }
-        .cardStyle(minHeight: 300)
+        .cardStyle(minHeight: 212)
+    }
+
+    private func gcpSummary(_ g: LocalCloudStatus) -> String {
+        if g.state == .running {
+            return "Gateway ready · \(g.serviceCount) services"
+        }
+        return g.detail.components(separatedBy: "\n").first ?? g.detail
     }
 }
 
@@ -2491,10 +2530,10 @@ struct LocalStackCard: View {
             HStack(spacing: 10) {
                 IconBadge(systemName: "server.rack", color: Color(red: 0.93, green: 0.56, blue: 0.12))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("AWS · LocalStack")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("Local AWS API")
-                        .font(.system(size: 11))
+                    Text("AWS")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("LocalStack" + (a.version.isEmpty ? "" : " \(a.version)"))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -2503,12 +2542,32 @@ struct LocalStackCard: View {
                 StatusBadge(state: a.state)
             }
 
-            Text(a.detail)
+            Text(stackSummary(a))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
+                .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
 
-            ChipGrid(chips: a.chips)
+            Button {
+                model.toggleServices(.aws)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: model.showAWSServices ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .frame(width: 10)
+                    Text(model.showAWSServices ? "Hide services" : "Show services")
+                        .font(.system(size: 11.5, weight: .medium))
+                }
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 2)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardTarget("aws.services")
+
+            if model.showAWSServices {
+                ChipGrid(chips: a.chips)
+            }
 
             Spacer(minLength: 0)
 
@@ -2547,11 +2606,20 @@ struct LocalStackCard: View {
                 .buttonStyle(.bordered)
                 .disabled(model.busy || !a.containerExists || !model.docker.reachable)
                 .help("Reset LocalStack data…")
+                .accessibilityLabel("Reset LocalStack data")
                 .keyboardTarget("aws.reset")
             }
             .disabled(model.busy)
         }
-        .cardStyle(minHeight: 300)
+        .cardStyle(minHeight: 212)
+    }
+
+    private func stackSummary(_ a: LocalStackStatus) -> String {
+        if a.state == .running {
+            let edition = a.availableServices > 0 ? "\(a.availableServices) services available" : a.detail.components(separatedBy: "\n").first
+            return edition ?? a.detail
+        }
+        return a.detail.components(separatedBy: "\n").first ?? a.detail
     }
 }
 
@@ -2561,15 +2629,13 @@ struct TerminalCard: View {
     var body: some View {
         HStack(spacing: 12) {
             IconBadge(systemName: "terminal.fill", color: .accentColor)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Use in your terminal")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Terminal")
                     .font(.system(size: 13, weight: .semibold))
                 Text(Shell.displayEnvSource)
-                    .font(.system(size: 13, design: .monospaced))
-                    .textSelection(.enabled)
-                Text("Or open a new Terminal with the emulator environment already loaded.")
-                    .font(.system(size: 11))
+                    .font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
             }
             Spacer()
             Button {
@@ -2577,7 +2643,7 @@ struct TerminalCard: View {
             } label: {
                 Label("New terminal", systemImage: "terminal")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.bordered)
             .help("Opens Terminal with the AWS + GCP emulator environment loaded")
             .keyboardTarget("terminal.new")
             Button {
@@ -2588,7 +2654,7 @@ struct TerminalCard: View {
             .buttonStyle(.bordered)
             .keyboardTarget("terminal.copy")
         }
-        .cardStyle(padding: 14)
+        .cardStyle(padding: 12)
     }
 }
 

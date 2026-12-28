@@ -244,10 +244,10 @@ final class RuntimeManageState: ObservableObject {
 
     func updateMessage(latest: String) -> String {
         if !currentVersion.isEmpty, RuntimeRegistry.sameVersion(current: currentVersion, latest: latest) {
-            return "Up to date — latest tag on Docker Hub is \(latest)."
+            return "Up to date: latest tag on Docker Hub is \(latest)."
         }
         if currentImageTag == latest {
-            return "Up to date — latest tag on Docker Hub is \(latest)."
+            return "Up to date: latest tag on Docker Hub is \(latest)."
         }
         return "Latest tag on Docker Hub: \(latest) · update available."
     }
