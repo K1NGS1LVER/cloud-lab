@@ -30,6 +30,8 @@ Vim-style keyboard navigation, and upgrade/reinstall/version management for each
   - [Main window](#main-window)
   - [Resource allocation (secondary)](#resource-allocation-secondary)
   - [Runtime management (tertiary)](#runtime-management-tertiary)
+  - [Recent activity](#recent-activity)
+  - [Project links](#project-links)
   - [Keyboard shortcuts](#keyboard-shortcuts)
 - [CLI helpers](#cli-helpers)
 - [Local endpoints and ports](#local-endpoints-and-ports)
@@ -62,15 +64,17 @@ by hand (`colima`, `docker`, `localcloud`), so anything it does can be reproduce
 - **Reset data** - per-cloud data reset with a Vim-navigable confirmation overlay (LocalCloud: `localcloud reset --local-only`; LocalStack: removes container + volume).
 - **Resource allocation (secondary)** - a searchable sheet for all 58 services with enable switches, RAM sliders, Min / Default / Max values, a live budget bar capped at 60% of host RAM and Colima VM memory, and three presets: **Minimal**, **Standard**, **Maximize** (fills the cap without ever exceeding it or per-service maximums).
 - **Runtime management (tertiary)** - a `⋯` menu on each cloud card for Check for updates, Upgrade to latest, Reinstall current image, and Change version / pin a tag - with preflight validation and automatic rollback on failure.
-- **Keyboard-first** - Vim motions (`j`/`k`/`h`/`l`, `gg`/`G`, `/` search, `?` help) and full keyboard operation of Resource allocation, runtime management, logs, and reset confirmation popups.
-- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, Open Console, Resource allocation, Start/Stop Everything, Quit.
+- **Recent activity** - a live request feed at the bottom of the main window shows the latest operations on each runtime - for example `S3 · GetBucketWebsite 404`, `S3 · PutObject 200`, `GCS · UploadObject 200` - with status and relative time. It refreshes silently with the rest of the app.
+- **Project links** - a **Projects** strip and a Vim-navigable manager sheet (`p` or `⇧⌘P`) for saving local app URLs such as `http://localhost:8501` and marking each as connected to GCP, AWS, or both. Saved links open straight from the main window.
+- **Keyboard-first** - Vim motions (`j`/`k`/`h`/`l`, `gg`/`G`, `/` search, `?` help) and full keyboard operation of Resource allocation, runtime management, logs, reset confirmation, and Project links popups.
+- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, Open Console, Resource allocation, Project links, Start/Stop Everything, Quit.
 - **No Electron, no package managers** - one SwiftUI/AppKit binary compiled with `swiftc`; no Swift packages, Node, or third-party app frameworks.
 
 ## Screenshots
 
-| Resource allocation (secondary) | Runtime management (tertiary) |
-| --- | --- |
-| ![Resource allocation](docs/resource-allocation.png) | ![Runtime management](docs/runtime-management.png) |
+| Resource allocation (secondary) | Runtime management (tertiary) | Project links |
+| --- | --- | --- |
+| ![Resource allocation](docs/resource-allocation.png) | ![Runtime management](docs/runtime-management.png) | ![Project links](docs/project-links.png) |
 
 ## Requirements and dependencies
 
@@ -225,11 +229,13 @@ What `sdk-smoke-test.py` verifies:
 
 ### Main window
 
-- **Header** - app identity, overall status pill, manual refresh, and the `⋯` menu for Resource allocation.
+- **Header** - app identity, overall status pill, manual refresh, and the `⋯` menu for Resource allocation and Project links.
 - **Primary action row** - one state-aware main action (`Start Everything` when stopped/partial, `Stop Everything` when everything runs) plus `Health check`.
 - **Cloud runtimes** - GCP LocalCloud and AWS LocalStack cards: status, version, a large service-count metric, Start/Stop/Restart, Console, Logs, Reset data, and the `⋯` manage menu. Cards flex to fill the window height, and **Show services** expands the key service chips one card at a time.
 - **Environment** - a single compact strip for Colima VM (specs, Start/Stop) and Docker Engine reachability.
+- **Projects** - saved app links as clickable pills (cloud badge + host URL); **Add link** / **Manage links** opens the Project links sheet.
 - **Terminal** - `New terminal` opens Terminal with `env.sh` loaded; `Copy command` copies the setup line.
+- **Recent activity** - the latest API requests observed on GCP and AWS, newest first.
 - **Footer** - compact keyboard hint, `Selected: <control>` readout, refresh cadence, and "Local only · no billing".
 - **`?`** - opens the keyboard shortcuts overlay.
 
@@ -271,6 +277,25 @@ Notes:
 - Newer LocalStack images may require a LocalStack auth token. If an upgrade fails (pull error, container exits, or health timeout), Cloud Lab prints the container logs and recreates the previous image automatically; the failure is reported in the logs sheet.
 - Data volumes are never removed by upgrade/reinstall/version actions.
 
+### Recent activity
+
+A bright **Recent activity** card below the main controls shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`).
+
+- **AWS** operations come from LocalStack request log lines (`AWS s3.PutObject => 200`, `AWS lambda.Invoke => 409`), so any service LocalStack logs is covered.
+- **GCP** operations come from LocalCloud's project request log (`/requests?project=<id>`) plus the GCS emulator log. REST paths and gRPC methods are mapped to readable names such as `UploadObject`, `CreateTopic`, `CreateSecret`, `Encrypt`, `DeleteQueue`, `Query`, or `ExecuteSql`.
+- **Firestore, Bigtable, and Memorystore** do not expose per-request log lines, so they fall back to request-counter deltas from `/services` and appear as `Request` / `N requests` activity while the app is running.
+- The feed keeps up to 120 observed events in memory, shows the latest 4 per cloud, ignores the app's own status polling, and clears a cloud's events when its data is reset. Hover a row for the raw method and path.
+- It updates silently on the same 2.5 s cycle as status: no spinner, no flashing, and failures in activity collection are ignored rather than raising a problem. Activity is in-memory only, not a durable audit log.
+
+### Project links
+
+Keep local apps (for example a Streamlit app on `http://localhost:8501`) one click away from Cloud Lab.
+
+- Open **Project links** with `p` on the main window, `⇧⌘P`, the header `⋯` menu, the menu bar icon, or the Projects strip's **Add link** / **Manage links** button.
+- Each link has a **Name** (optional; defaults to the host), **URL**, and **Connected cloud** badge (`GCP`, `AWS`, or `GCP + AWS`). Bare local addresses such as `localhost:8501` are normalized to `http://`; other bare hosts get `https://`.
+- Saved links appear as clickable pills in the **Projects** strip on the main window; clicking one opens it in your default browser with the cloud badge visible. The strip and sheet both support the full Vim key flow.
+- Links are stored locally in `projects.json` (gitignored). The sheet supports adding, editing, changing the cloud badge, opening, and removing links.
+
 ### Keyboard shortcuts
 
 Press **`?`** in the app for the full overlay.
@@ -287,11 +312,12 @@ Press **`?`** in the app for the full overlay.
 | `Esc` | Clear selection |
 | `/` or `⌘F` | Open Resource allocation with search ready |
 | `⌘,` | Open Resource allocation |
+| `p` or `⇧⌘P` | Open Project links |
 | `?` | Toggle shortcuts overlay |
 | `⌘⇧H` | Run Health check |
 | `⌘⇧/` | Toggle shortcuts overlay |
 
-`j`/`k` follows the visual reading order: header, primary actions, each cloud card top to bottom (manage menu, Show services, action row, Logs, Reset), Environment, then Terminal. `h`/`l` moves within the current control row.
+`j`/`k` follows the visual reading order: header, primary actions, each cloud card top to bottom (manage menu, Show services, action row, Logs, Reset), Environment, Projects (link pills, then Manage links), Terminal, then the footer. `h`/`l` moves within the current control row.
 
 **Resource allocation sheet**
 
@@ -328,6 +354,25 @@ Press **`?`** in the app for the full overlay.
 
 - Logs sheet: `j` / `k` or `h` / `l` (or `Tab`) select Copy / Close, `Enter` / `Space` activates, `Esc` closes, `⇧⌘C` copies logs.
 - Reset confirmation: `j` / `k` / `Tab` / `h` / `l` select Cancel / Reset data, `Enter` / `Space` activates, `Esc` cancels.
+
+**Project links sheet**
+
+| Keys | Action |
+| --- | --- |
+| `j` / `k`, `↓` / `↑`, `gg` / `G` | Select next / previous / first / last saved link in the list |
+| `Enter` / `o` / `Space` | Open the selected link in the browser (list focus) |
+| `e` | Edit the selected link (focus the editor) |
+| `n` | Start a new link (focus Name) |
+| `Tab` / `l` | Move from the saved list into the editor |
+| Editor `j` / `k`, `Tab` / `⇧Tab`, arrows | Move between Name, URL, Connected cloud, Add/Save, and Remove link |
+| `h` / `l` | Cycle cloud badge (GCP → AWS → GCP + AWS) or switch between Save and Remove |
+| `Enter` / `Space` | Edit the focused Name/URL field, cycle the cloud, or activate the focused action |
+| Typing / `Backspace` / `⌘V` | Edit the focused field (normal text entry, delete, paste) |
+| `/` | Jump into the Name field for editing |
+| `⌘↩` | Save the link |
+| `Esc` | Leave a field, return from the editor to the saved list, then close the sheet |
+
+**Popup keyboard behavior:** all sheets intercept keys locally before macOS handles them, so `j`/`k`/`h`/`l` and text entry work inside popups just like the main window; shortcuts with modifiers such as `⌘↩` and `⌘V` still pass through to the native controls.
 
 ## CLI helpers
 
@@ -380,6 +425,8 @@ python sdk-smoke-test.py
 │   ├── ResourceAllocationSheet.swift
 │   ├── KeyboardSupport.swift    # Vim navigation + help overlay
 │   ├── RuntimeUpgrade.swift     # registry lookup, management sheet, card menus
+│   ├── ActivityFeed.swift       # request-log parsers, live activity card
+│   ├── ProjectLinks.swift       # project link store, Projects strip, manager sheet
 │   ├── build-app.sh
 │   └── make-icon.swift
 ├── config/localcloud.example.yaml
@@ -391,7 +438,7 @@ python sdk-smoke-test.py
 ├── sdk-smoke-test.py            # real Python SDK checks for GCP + AWS
 ├── requirements-sdk.txt         # optional Python SDK packages for the smoke test
 └── (generated, gitignored) resources.json, runtimes.json,
-    localcloud-catalog.json, terminal.command
+    localcloud-catalog.json, projects.json, terminal.command
 ```
 
 | Path | Purpose |
@@ -400,6 +447,7 @@ python sdk-smoke-test.py
 | `~/cloud-emulators/resources.json` | Per-service allocation and enabled flags from Resource allocation. |
 | `~/cloud-emulators/runtimes.json` | LocalStack image selection (`localstack.image`). |
 | `~/cloud-emulators/localcloud-catalog.json` | Cached list of LocalCloud service IDs from `/services` (used to filter config after upgrades). |
+| `~/cloud-emulators/projects.json` | Saved Project links (name, URL, connected cloud). |
 | Docker volumes | `localcloud-data` and `localstack_data`. |
 
 > LocalCloud keeps its data in `localcloud-data` across stop/restart/reinstall. LocalStack's `localstack_data` volume is preserved, but in **LocalStack Community 4.14.0** S3 state did not survive container restarts in our testing (DynamoDB snapshots did) - treat S3 as ephemeral before upgrading or reinstalling LocalStack.
@@ -436,8 +484,10 @@ Cloud Lab is a single SwiftUI + AppKit application (`app/CloudLabApp.swift` plus
 - **Actions**: shell commands run off the main thread via `Process`, with timeouts, captured stdout/stderr, and error-log sheets on failure.
 - **Menu bar**: a SwiftUI `MenuBarExtra` shares the same `AppModel` as the main window.
 - **Resource sheet**: a draft `ResourcePlan` is edited locally, validated against a live budget, then applied atomically; only clouds whose effective config changed are restarted.
+- **Activity feed**: `ActivityProbe` reads LocalStack logs with `docker logs --tail` and LocalCloud's project-scoped `/requests` endpoint plus the in-container GCS log, maps raw methods/paths to operation names, and merges new events in memory without blocking or flashing the main probe cycle.
+- **Project links**: `ProjectLinkStore` persists `projects.json` atomically; `ProjectLinksState` drives the Vim-navigable manager sheet and the Projects strip reads the same list.
 - **Runtime helpers**: `localstack-run.py` owns the LocalStack container lifecycle (image, memory limit, `SERVICES`, health, rollback); `localcloud-manage.rb` owns LocalCloud CLI/image updates and reinstall with YAML backup and rollback.
-- **Keyboard**: a local `NSEvent` monitor routes keys to the resource sheet when it is open or to the main-window spatial navigation; focus rings and frame collection are implemented with SwiftUI preferences; dialogs/sheets use native controls and shortcuts.
+- **Keyboard**: a local `NSEvent` monitor routes keys to the Resource allocation, Project links, runtime management, logs, and reset overlays when open or to the main-window spatial navigation; focus rings and frame collection are implemented with SwiftUI preferences; dialogs/sheets use native controls and shortcuts.
 
 ## Project structure
 
@@ -455,6 +505,8 @@ Cloud Lab is a single SwiftUI + AppKit application (`app/CloudLabApp.swift` plus
 - Python SDK support is verified for core services by `sdk-smoke-test.py`; BigQuery and the REST facades (Secret Manager, KMS, Cloud Tasks, Cloud Scheduler) need explicit client options, and many GCP/AWS services (including Compute Engine, Vertex AI, RDS, ECS/EKS, CloudFront, Cognito, and Bedrock) are not emulated locally.
 - LocalStack is pinned to `4.14.0` because newer images may require a LocalStack account/auth token. Community 4.14.0 works without any account; some Pro services are unavailable.
 - LocalStack S3 state did not persist across container recreation in LocalStack Community 4.14.0 in local testing.
+- Recent activity is observational and in-memory: LocalStack and LocalCloud request logs are captured as they are produced (Firestore/Bigtable/Memorystore only as request-count deltas while the app is running), older events roll out of the 120-item cap, and resetting a cloud clears its feed. It is not a complete or durable audit log.
+- Project links only store URLs locally and open them in the default browser; Cloud Lab does not start your app process or verify that the URL is currently listening.
 - Per-service RAM values are budgets. Only BigQuery, Memorystore and Cloud SQL expose native per-service caps; other services share their cloud's container memory cap.
 - Emulators approximate real clouds. IAM, networking, quotas, and performance behavior differ; validate against real cloud before production.
 - macOS only, arm64 only; no light-mode-specific visual QA was performed (the UI uses system colors and adapts, but screenshots here are dark mode).

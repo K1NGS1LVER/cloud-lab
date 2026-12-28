@@ -104,6 +104,7 @@ struct KeyboardHelpCard: View {
             ("/", "Search & configure services"),
             ("⌘F", "Find a service"),
             ("⌘,", "Resource allocation"),
+            ("p", "Project links"),
             ("?", "Toggle this help")
         ]),
         ("Resource allocation", [
@@ -127,10 +128,11 @@ struct KeyboardHelpCard: View {
             ("⇧⌘C", "Copy logs in the logs sheet"),
             ("⌘⇧U", "Check runtime updates"),
             ("⌘U / ⇧⌘R", "Upgrade / reinstall runtime (manage sheet)"),
-            ("j/k · h/l", "Navigate runtime / logs popups"),
+            ("j/k · h/l", "Navigate runtime / logs / project popups"),
             ("Enter / Space", "Activate selected popup control"),
-            ("/", "Edit version field (manage sheet)"),
-            ("Esc", "Close logs, help, or confirmation"),
+            ("/", "Edit version / project field (popup)"),
+            ("n / e / o", "New / edit / open project link (sheet)"),
+            ("Esc", "Back, close logs, or cancel confirmation"),
             ("Tab", "Cycle controls in popups"),
             ("⌘Q", "Quit Cloud Lab")
         ])

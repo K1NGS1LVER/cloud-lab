@@ -7,6 +7,7 @@ app/AppIcon.iconset/
 resources.json
 runtimes.json
 localcloud-catalog.json
+projects.json
 terminal.command
 *.bak
 *.tmp

@@ -675,6 +675,9 @@ final class AppModel: ObservableObject {
     @Published var messageIsError = false
     @Published var showLogs = false
     @Published var showResources = false
+    @Published var showProjects = false
+    @Published var projects: [ProjectLink] = []
+    @Published var activities: [ActivityEvent] = []
     @Published var logsTitle = ""
     @Published var logsSubtitle = "Last 250 lines"
     @Published var logsText = ""
@@ -690,8 +693,12 @@ final class AppModel: ObservableObject {
 
     let resourceSheet = ResourceSheetState()
     let runtimeManage = RuntimeManageState()
+    let projectSheet = ProjectLinksState()
     var keyboardFrames: [String: CGRect] = [:]
     private var manageLastGAt: Date?
+    private var projectLastGAt: Date?
+    private var activityFetching = false
+    private var gcpServiceCounts: [String: Int] = [:]
 
     private var errorLogsText = ""
     private var transientSince: [String: Date] = [:]
@@ -704,6 +711,7 @@ final class AppModel: ObservableObject {
     let env = Shell.env()
 
     init() {
+        projects = ProjectLinkStore.load()
         refresh()
         timer = Timer.publish(every: 2.5, on: .main, in: .common)
             .autoconnect()
@@ -759,8 +767,362 @@ final class AppModel: ObservableObject {
                 self.snapshot = snap
                 self.refreshing = false
                 self.evaluateProblems(snap)
+                self.loadActivity(snapshot: snap)
             }
         }
+    }
+
+    private func loadActivity(snapshot: Snapshot) {
+        guard !activityFetching else { return }
+        let gcpRunning = snapshot.gcp.state == .running
+        let awsRunning = snapshot.aws.state == .running && snapshot.docker.reachable
+        guard gcpRunning || awsRunning else { return }
+        activityFetching = true
+        let env = self.env
+        DispatchQueue.global(qos: .utility).async {
+            let sample = ActivityProbe.collect(env: env, snapshot: snapshot)
+            DispatchQueue.main.async {
+                self.activityFetching = false
+                self.ingestActivity(sample)
+            }
+        }
+    }
+
+    private func ingestActivity(_ sample: ActivitySample) {
+        var incoming = sample.events
+        let fallbackServices: Set<String> = ["firestore", "bigtable", "memorystore"]
+        if !sample.gcpServiceCounts.isEmpty {
+            if !gcpServiceCounts.isEmpty {
+                for (id, count) in sample.gcpServiceCounts where fallbackServices.contains(id) {
+                    let previous = gcpServiceCounts[id] ?? count
+                    let delta = count - previous
+                    guard delta > 0 else { continue }
+                    let service = ActivityNames.gcpService(id)
+                    incoming.append(ActivityEvent(
+                        id: "gcp-count|\(id)|\(count)",
+                        cloud: .gcp,
+                        serviceID: id,
+                        service: service,
+                        operation: delta == 1 ? "Request" : "\(delta) requests",
+                        status: nil,
+                        timestamp: Date(),
+                        detail: "\(service) request counter increased by \(delta)"
+                    ))
+                }
+            }
+            gcpServiceCounts = sample.gcpServiceCounts
+        }
+        guard !incoming.isEmpty else { return }
+        var byID = Dictionary(uniqueKeysWithValues: activities.map { ($0.id, $0) })
+        var changed = false
+        for event in incoming where byID[event.id] == nil {
+            byID[event.id] = event
+            changed = true
+        }
+        guard changed else { return }
+        activities = Array(byID.values.sorted { $0.timestamp > $1.timestamp }.prefix(120))
+    }
+
+    func recentActivities(for cloud: CloudKind, limit: Int = 4) -> [ActivityEvent] {
+        Array(activities.filter { $0.cloud == cloud }.prefix(limit))
+    }
+
+    // MARK: - Project links
+
+    func openProjectLinks(new: Bool = false) {
+        guard manageRuntime == nil, !showResources, !showLogs else { return }
+        showKeyboardHelp = false
+        projectSheet.prepare(projects: projects, startNew: new || projects.isEmpty)
+        showProjects = true
+    }
+
+    func closeProjects() {
+        projectSheet.editingField = nil
+        showProjects = false
+    }
+
+    func beginNewProjectLink() {
+        projectLastGAt = nil
+        projectSheet.startNewLink(clearSelection: true)
+    }
+
+    func selectProjectLink(_ id: UUID) {
+        projectLastGAt = nil
+        guard let link = projects.first(where: { $0.id == id }) else { return }
+        projectSheet.select(link)
+    }
+
+    func editProjectField(_ field: String) {
+        projectLastGAt = nil
+        projectSheet.focus = .editor
+        projectSheet.selectedControl = field
+        projectSheet.editingField = field
+        projectSheet.errorMessage = nil
+        projectSheet.statusMessage = nil
+    }
+
+    func selectProjectCloud(_ cloud: ProjectCloud) {
+        projectLastGAt = nil
+        projectSheet.focus = .editor
+        projectSheet.selectedControl = "cloud"
+        projectSheet.editingField = nil
+        projectSheet.draftCloud = cloud
+        projectSheet.errorMessage = nil
+        projectSheet.statusMessage = nil
+    }
+
+    func activateProjectControl(_ control: String? = nil) {
+        guard showProjects else { return }
+        let state = projectSheet
+        if let control {
+            state.focus = .editor
+            state.selectedControl = control
+            state.editingField = nil
+        }
+        guard state.focus == .editor else { return }
+        switch state.selectedControl {
+        case "name":
+            state.editingField = "name"
+            state.errorMessage = nil
+            state.statusMessage = nil
+        case "url":
+            state.editingField = "url"
+            state.errorMessage = nil
+            state.statusMessage = nil
+        case "cloud":
+            state.cycleCloud()
+        case "save":
+            saveProjectFromSheet()
+        case "delete":
+            deleteProjectFromSheet()
+        default:
+            break
+        }
+    }
+
+    private func saveProjectFromSheet() {
+        let state = projectSheet
+        guard let normalized = ProjectLinkStore.normalizeURL(state.draftURL) else {
+            state.errorMessage = "Enter a valid URL, for example http://localhost:8501."
+            state.statusMessage = nil
+            return
+        }
+        let rawName = state.draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = rawName.isEmpty ? ProjectLinkStore.defaultName(for: normalized) : rawName
+        let cloud = state.draftCloud
+        let editingID = state.editingID
+        var updated = projects
+        let savedID: UUID
+        if let editingID, let index = updated.firstIndex(where: { $0.id == editingID }) {
+            updated[index].name = name
+            updated[index].url = normalized
+            updated[index].cloud = cloud
+            savedID = editingID
+        } else {
+            let link = ProjectLink(name: name, url: normalized, cloud: cloud)
+            updated.append(link)
+            savedID = link.id
+        }
+        if let error = ProjectLinkStore.save(updated) {
+            state.errorMessage = "Could not save links: \(error)"
+            state.statusMessage = nil
+            return
+        }
+        projects = updated
+        if let saved = updated.first(where: { $0.id == savedID }) {
+            state.finishSave(saved, wasEditing: editingID != nil)
+        }
+    }
+
+    private func deleteProjectFromSheet() {
+        let state = projectSheet
+        let targetID = state.editingID ?? state.selectedLinkID
+        guard let targetID, let index = projects.firstIndex(where: { $0.id == targetID }) else { return }
+        var updated = projects
+        updated.remove(at: index)
+        if let error = ProjectLinkStore.save(updated) {
+            state.errorMessage = "Could not save links: \(error)"
+            state.statusMessage = nil
+            return
+        }
+        projects = updated
+        let next = updated.isEmpty ? nil : updated[min(index, updated.count - 1)]
+        state.finishDelete(next: next)
+    }
+
+    func openProjectLink(_ link: ProjectLink) {
+        guard let url = link.parsedURL else {
+            message = "Invalid project link: \(link.url)"
+            messageIsError = true
+            return
+        }
+        if !NSWorkspace.shared.open(url) {
+            message = "Could not open \(link.url)"
+            messageIsError = true
+        }
+    }
+
+    private func selectAdjacentProject(_ delta: Int) {
+        guard let id = projectSheet.moveListSelection(delta: delta, projects: projects) else { return }
+        guard let link = projects.first(where: { $0.id == id }) else { return }
+        projectSheet.select(link)
+    }
+
+    private func handleProjectsKey(_ event: NSEvent) -> SheetKeyOutcome {
+        guard showProjects else { return .pass }
+        let state = projectSheet
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        let chars = event.characters ?? ""
+        let keyCode = event.keyCode
+        let shift = event.modifierFlags.contains(.shift)
+
+        if state.editingField != nil && mods == .command && (event.charactersIgnoringModifiers ?? "").lowercased() == "v" {
+            if let pasted = NSPasteboard.general.string(forType: .string) {
+                let cleaned: String
+                if state.editingField == "url" {
+                    cleaned = pasted.replacingOccurrences(of: "\n", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                } else {
+                    cleaned = pasted.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                if !cleaned.isEmpty { state.appendText(cleaned) }
+            }
+            return .handled
+        }
+        if !mods.isEmpty { return .pass }
+
+        if state.editingField != nil {
+            if keyCode == 53 { state.editingField = nil; return .handled }
+            if keyCode == 36 || keyCode == 76 { state.editingField = nil; return .handled }
+            if keyCode == 51 || keyCode == 117 { state.deleteLastCharacter(); return .handled }
+            if keyCode == 48 {
+                state.editingField = nil
+                state.moveEditorSelection(shift ? -1 : 1)
+                return .handled
+            }
+            if keyCode == 125 { state.editingField = nil; state.moveEditorSelection(1); return .handled }
+            if keyCode == 126 { state.editingField = nil; state.moveEditorSelection(-1); return .handled }
+            if !chars.isEmpty && chars.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                state.appendText(chars)
+            }
+            return .handled
+        }
+
+        if keyCode == 53 {
+            projectLastGAt = nil
+            if state.focus == .editor {
+                state.focus = .list
+                state.statusMessage = nil
+                return .handled
+            }
+            return .close
+        }
+
+        if state.focus == .list {
+            if keyCode == 48 {
+                projectLastGAt = nil
+                state.focus = .editor
+                state.selectedControl = "name"
+                return .handled
+            }
+            if keyCode == 36 || keyCode == 76 || keyCode == 49 || chars == " " || chars == "\r" {
+                projectLastGAt = nil
+                if let id = state.selectedLinkID, let link = projects.first(where: { $0.id == id }) {
+                    openProjectLink(link)
+                }
+                return .handled
+            }
+            if keyCode == 125 { projectLastGAt = nil; selectAdjacentProject(1); return .handled }
+            if keyCode == 126 { projectLastGAt = nil; selectAdjacentProject(-1); return .handled }
+            if keyCode == 124 {
+                projectLastGAt = nil
+                state.focus = .editor
+                state.selectedControl = "name"
+                return .handled
+            }
+            if keyCode == 123 { projectLastGAt = nil; return .handled }
+            switch chars {
+            case "j":
+                projectLastGAt = nil
+                selectAdjacentProject(1)
+            case "k":
+                projectLastGAt = nil
+                selectAdjacentProject(-1)
+            case "G":
+                projectLastGAt = nil
+                if let last = projects.last { state.select(last) }
+            case "g":
+                let now = Date()
+                if let last = projectLastGAt, now.timeIntervalSince(last) < 1.0 {
+                    projectLastGAt = nil
+                    if let first = projects.first { state.select(first) }
+                } else {
+                    projectLastGAt = now
+                }
+            case "e":
+                projectLastGAt = nil
+                if state.selectedLinkID != nil {
+                    state.focus = .editor
+                    state.selectedControl = "name"
+                    state.editingField = nil
+                }
+            case "n":
+                projectLastGAt = nil
+                state.startNewLink(clearSelection: true)
+            case "o":
+                projectLastGAt = nil
+                if let id = state.selectedLinkID, let link = projects.first(where: { $0.id == id }) {
+                    openProjectLink(link)
+                }
+            case "l":
+                projectLastGAt = nil
+                state.focus = .editor
+                state.selectedControl = "name"
+            default:
+                projectLastGAt = nil
+            }
+            return .handled
+        }
+
+        // Editor focus
+        if keyCode == 48 || keyCode == 125 { projectLastGAt = nil; state.moveEditorSelection(1); return .handled }
+        if keyCode == 126 { projectLastGAt = nil; state.moveEditorSelection(-1); return .handled }
+        if keyCode == 123 { projectLastGAt = nil; state.moveEditorHorizontal(-1); return .handled }
+        if keyCode == 124 { projectLastGAt = nil; state.moveEditorHorizontal(1); return .handled }
+        if keyCode == 36 || keyCode == 76 || keyCode == 49 || chars == " " || chars == "\r" {
+            projectLastGAt = nil
+            activateProjectControl()
+            return .handled
+        }
+        switch chars {
+        case "j": projectLastGAt = nil; state.moveEditorSelection(1)
+        case "k": projectLastGAt = nil; state.moveEditorSelection(-1)
+        case "h": projectLastGAt = nil; state.moveEditorHorizontal(-1)
+        case "l": projectLastGAt = nil; state.moveEditorHorizontal(1)
+        case "G": projectLastGAt = nil; state.selectedControl = state.controls.last ?? "save"
+        case "g":
+            let now = Date()
+            if let last = projectLastGAt, now.timeIntervalSince(last) < 1.0 {
+                projectLastGAt = nil
+                state.selectedControl = state.controls.first ?? "name"
+            } else {
+                projectLastGAt = now
+            }
+        case "/":
+            projectLastGAt = nil
+            state.selectedControl = "name"
+            state.editingField = "name"
+            state.errorMessage = nil
+            state.statusMessage = nil
+        case "e":
+            projectLastGAt = nil
+            state.focus = .list
+        case "n":
+            projectLastGAt = nil
+            state.startNewLink(clearSelection: true)
+        default:
+            projectLastGAt = nil
+        }
+        return .handled
     }
 
     private func evaluateProblems(_ snap: Snapshot) {
@@ -1401,6 +1763,15 @@ final class AppModel: ObservableObject {
                 if self.colima.running { self.stopColima() } else { self.startColima() }
             })
         }
+        for link in projects {
+            targets.append(KeyboardTarget(id: "project.\(link.id.uuidString)", label: "Open \(link.name)") { [weak self] in
+                self?.openProjectLink(link)
+            })
+        }
+        targets.append(KeyboardTarget(id: "projects.manage", label: projects.isEmpty ? "Add project link" : "Manage project links") { [weak self] in
+            guard let self else { return }
+            self.openProjectLinks(new: self.projects.isEmpty)
+        })
         targets.append(KeyboardTarget(id: "terminal.new", label: "New terminal") { [weak self] in self?.openTerminal() })
         targets.append(KeyboardTarget(id: "terminal.copy", label: "Copy terminal setup command") { [weak self] in self?.copyEnv() })
         return targets
@@ -1413,6 +1784,15 @@ final class AppModel: ObservableObject {
             case .handled: return nil
             case .close:
                 showResources = false
+                return nil
+            case .pass: return event
+            }
+        }
+        if showProjects {
+            switch handleProjectsKey(event) {
+            case .handled: return nil
+            case .close:
+                closeProjects()
                 return nil
             case .pass: return event
             }
@@ -1511,6 +1891,9 @@ final class AppModel: ObservableObject {
         case "?":
             pendingGAt = nil
             showKeyboardHelp = true
+        case "p":
+            pendingGAt = nil
+            openProjectLinks(new: projects.isEmpty)
         case "g":
             let now = Date()
             if let t = pendingGAt, now.timeIntervalSince(t) < 1.0 {
@@ -1595,8 +1978,13 @@ final class AppModel: ObservableObject {
         guard let target = pendingReset else { return }
         pendingReset = nil
         switch target {
-        case .localCloud: resetGCP()
-        case .localStack: resetAWS()
+        case .localCloud:
+            activities.removeAll { $0.cloud == .gcp }
+            gcpServiceCounts = [:]
+            resetGCP()
+        case .localStack:
+            activities.removeAll { $0.cloud == .aws }
+            resetAWS()
         }
     }
 
@@ -1996,7 +2384,9 @@ struct ContentView: View {
                             }
                             SectionHeader(title: "Environment")
                             EnvironmentStrip()
+                            ProjectsStrip()
                             TerminalCard()
+                            RecentActivityCard()
                             footer
                         }
                         .padding(.horizontal, 30)
@@ -2037,6 +2427,9 @@ struct ContentView: View {
         }
         .sheet(item: $model.manageRuntime) { cloud in
             RuntimeManagementSheet().environmentObject(model).environmentObject(model.runtimeManage)
+        }
+        .sheet(isPresented: $model.showProjects) {
+            ProjectLinksSheet().environmentObject(model).environmentObject(model.projectSheet)
         }
     }
 
@@ -2156,6 +2549,12 @@ struct ContentView: View {
                     model.openResources()
                 } label: {
                     Label("Resource allocation…", systemImage: "slider.horizontal.3")
+                }
+                Divider()
+                Button {
+                    model.openProjectLinks()
+                } label: {
+                    Label("Project links…", systemImage: "link")
                 }
             } label: {
                 Image(systemName: "ellipsis.circle")
@@ -2316,7 +2715,7 @@ struct ContentView: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Image(systemName: "keyboard")
-            Text("j/k h/l move   Enter activate   / search   ? help")
+            Text("j/k h/l move   Enter activate   / services   p projects   ? help")
                 .lineLimit(1)
             if let label = model.keyboardSelectedLabel {
                 Text("Selected: \(label)")
@@ -2826,6 +3225,13 @@ struct MenuBarContent: View {
                 model.openResources()
             }
         }
+        Button("Project links…") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                model.openProjectLinks()
+            }
+        }
         Divider()
         Button("Start Everything") {
             model.startAll()
@@ -2867,7 +3273,11 @@ struct CloudLabApp: App {
             print("runtime management: \(runtimeOK ? "ok" : "FAILED")")
             let popupKeysOK = runtimeManageKeyboardSelfTest()
             print("popup keys: \(popupKeysOK ? "ok" : "FAILED")")
-            exit(ok && resourcesOK && navOK && sheetKeysOK && runtimeOK && popupKeysOK ? 0 : 1)
+            let activityOK = activityFeedSelfTest()
+            print("activity feed: \(activityOK ? "ok" : "FAILED")")
+            let projectLinksOK = projectLinksSelfTest()
+            print("project links: \(projectLinksOK ? "ok" : "FAILED")")
+            exit(ok && resourcesOK && navOK && sheetKeysOK && runtimeOK && popupKeysOK && activityOK && projectLinksOK ? 0 : 1)
         }
     }
 
@@ -2887,6 +3297,8 @@ struct CloudLabApp: App {
             CommandMenu("Navigate") {
                 Button("Find a Service…") { model.openResources(search: true) }
                     .keyboardShortcut("f", modifiers: .command)
+                Button("Project Links…") { model.openProjectLinks() }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Keyboard Shortcuts") { model.showKeyboardHelp.toggle() }
                     .keyboardShortcut("/", modifiers: [.command, .shift])
                 Divider()
