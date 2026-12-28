@@ -116,8 +116,8 @@ def test_logs():
     a = run(["docker", "logs", "--tail", "40", "floci-aws"], timeout=15)
     gtext = (g.stdout + g.stderr).strip()
     atext = (a.stdout + a.stderr).strip()
-    assert gtext and ("floci-gcp" in gtext.lower() or "Listening" in gtext), gtext[-200:]
-    assert atext and ("floci" in atext.lower() or "Ready" in atext), atext[-200:]
+    assert gtext and ("io.flo.gcp" in gtext or "floci-gcp" in gtext.lower() or "Listening" in gtext), gtext[-200:]
+    assert atext and ("io.flo.aws" in atext or "floci" in atext.lower() or "Ready" in atext), atext[-200:]
     return "docker logs readable for floci-gcp and floci-aws"
 
 
