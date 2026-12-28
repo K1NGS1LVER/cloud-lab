@@ -1,0 +1,51 @@
+---
+version: 1
+context:
+  project: local-gcp-project
+  user: local-developer
+host:
+  data_volume: localcloud-data
+  data: persistent
+  memory: 4g
+  transparent_network: false
+  environment:
+    LOCALCLOUD_TELEMETRY: 'false'
+  image: agentcloud/localcloud:lite
+server:
+  persistence: true
+  auto_seed: true
+services:
+  enabled:
+  - gcs
+  - pubsub
+  - firestore
+  - bigtable
+  - spanner
+  - bigquery
+  - memorystore
+  - cloudsql
+  - cloudfunctions
+  - dataproc
+  - alloydb
+  - logging
+  - monitoring
+  - cloudtasks
+  - cloudscheduler
+  - workflows
+  - kms
+  - secretmanager
+  - cloudiam
+  - cloudresourcemanager
+  - serviceusage
+  - cloudbilling
+  - sheets
+  catalog:
+    bigquery:
+      config:
+        memory_limit: 512MB
+    memorystore:
+      config:
+        max_memory: 512mb
+    cloudsql:
+      config:
+        mysql_innodb_buffer_pool_size: 64M
