@@ -1092,9 +1092,9 @@ struct RecentActivityCard: View {
             }
 
             HStack(alignment: .top, spacing: 16) {
-                ActivityColumn(cloud: .gcp, providerName: model.gcp.provider.displayName, events: model.recentActivities(for: .gcp, limit: 4))
+                ActivityColumn(cloud: .gcp, accent: Palette.gcp, providerName: model.gcp.provider.displayName, events: model.recentActivities(for: .gcp, limit: 4))
                 Divider().frame(height: 108)
-                ActivityColumn(cloud: .aws, providerName: model.aws.provider.displayName, events: model.recentActivities(for: .aws, limit: 4))
+                ActivityColumn(cloud: .aws, accent: Palette.aws, providerName: model.aws.provider.displayName, events: model.recentActivities(for: .aws, limit: 4))
             }
         }
         .cardStyle(padding: 16)
@@ -1103,10 +1103,9 @@ struct RecentActivityCard: View {
 
 struct ActivityColumn: View {
     let cloud: CloudKind
+    let accent: Color
     let providerName: String
     let events: [ActivityEvent]
-
-    private var accent: Color { Palette.cloud(cloud) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

@@ -330,7 +330,7 @@ struct CloudTag: View {
 struct ProjectsStrip: View {
     @EnvironmentObject var model: AppModel
 
-    private let accent = Palette.textSecondary
+    private var accent: Color { Palette.textSecondary }
 
     var body: some View {
         HStack(spacing: 14) {

@@ -2906,6 +2906,7 @@ struct ContentView: View {
                         .ignoresSafeArea()
                         .onTapGesture { model.showKeyboardHelp = false }
                     KeyboardHelpCard(onClose: { model.showKeyboardHelp = false })
+                        .id(model.theme)
                 }
 
                 if model.pendingReset != nil {
@@ -2918,20 +2919,21 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 920, minHeight: 760)
+        .id(model.theme)
         .foregroundStyle(Palette.text)
         .tint(Palette.accent)
         .preferredColorScheme(.dark)
         .sheet(isPresented: $model.showLogs) {
-            LogsSheet().environmentObject(model)
+            LogsSheet().environmentObject(model).id(model.theme)
         }
         .sheet(isPresented: $model.showResources) {
-            ResourceAllocationSheet().environmentObject(model).environmentObject(model.resourceSheet)
+            ResourceAllocationSheet().environmentObject(model).environmentObject(model.resourceSheet).id(model.theme)
         }
         .sheet(item: $model.manageRuntime) { cloud in
-            RuntimeManagementSheet().environmentObject(model).environmentObject(model.runtimeManage)
+            RuntimeManagementSheet().environmentObject(model).environmentObject(model.runtimeManage).id(model.theme)
         }
         .sheet(isPresented: $model.showProjects) {
-            ProjectLinksSheet().environmentObject(model).environmentObject(model.projectSheet)
+            ProjectLinksSheet().environmentObject(model).environmentObject(model.projectSheet).id(model.theme)
         }
     }
 
