@@ -53,8 +53,8 @@ by hand (`colima`, `docker`, `localcloud`), so anything it does can be reproduce
 
 ## Features
 
-- **Live status** - Colima VM specs, Docker Engine reachability, LocalCloud readiness and 23-service count, LocalStack health and available services. Refreshes every 2.5 s without flashing a spinner; manual refreshes show progress.
-- **Focused hierarchy** - one state-aware primary action row (Start Everything or Stop Everything, plus Health check), two cloud runtime cards with services collapsed behind **Show services**, a slim Environment strip (Colima + Docker), and a compact Terminal strip.
+- **Live status** - Colima VM specs, Docker Engine reachability, LocalCloud readiness and 23-service count, LocalStack health and available services. Refreshes every 2.5 s silently in the background: routine checks never show spinners, disable controls, or flash the UI, and only real problems raise a banner.
+- **Focused hierarchy** - one state-aware primary action row (Start Everything or Stop Everything, plus Health check), two cloud runtime cards with services collapsed behind **Show services**, a compact Environment strip (Colima + Docker), and a Terminal strip. Cloud cards scale with the window height and lead with large service-count metrics (23 services ready / 35 services available), keeping the whole window full without crowding it.
 - **One-click controls** - Start/Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Console / Logs.
 - **Health check** - real end-to-end requests against GCP (GCS, Pub/Sub, Spanner, BigQuery) and AWS (STS, S3, DynamoDB, SQS), with a PASS/FAIL/SKIP report you can copy.
 - **Diagnostics** - failed actions open a logs sheet with the exact command, exit code/timeout, and stdout/stderr; crashed or stuck containers, OOM kills and Docker outages raise a problem banner and auto-open the relevant logs.
@@ -148,7 +148,7 @@ so Google SDKs/CLIs target LocalCloud. Open a new terminal (or `unset` the varia
 
 - **Header** - app identity, overall status pill, manual refresh, and the `⋯` menu for Resource allocation.
 - **Primary action row** - one state-aware main action (`Start Everything` when stopped/partial, `Stop Everything` when everything runs) plus `Health check`.
-- **Cloud runtimes** - GCP LocalCloud and AWS LocalStack cards: status, version, one-line summary, Start/Stop/Restart, Console, Logs, Reset data, and the `⋯` manage menu. **Show services** expands the key service chips one card at a time.
+- **Cloud runtimes** - GCP LocalCloud and AWS LocalStack cards: status, version, a large service-count metric, Start/Stop/Restart, Console, Logs, Reset data, and the `⋯` manage menu. Cards flex to fill the window height, and **Show services** expands the key service chips one card at a time.
 - **Environment** - a single compact strip for Colima VM (specs, Start/Stop) and Docker Engine reachability.
 - **Terminal** - `New terminal` opens Terminal with `env.sh` loaded; `Copy command` copies the setup line.
 - **Footer** - compact keyboard hint, `Selected: <control>` readout, refresh cadence, and "Local only · no billing".
@@ -211,6 +211,8 @@ Press **`?`** in the app for the full overlay.
 | `?` | Toggle shortcuts overlay |
 | `⌘⇧H` | Run Health check |
 | `⌘⇧/` | Toggle shortcuts overlay |
+
+`j`/`k` follows the visual reading order: header, primary actions, each cloud card top to bottom (manage menu, Show services, action row, Logs, Reset), Environment, then Terminal. `h`/`l` moves within the current control row.
 
 **Resource allocation sheet**
 
