@@ -1,0 +1,2273 @@
+import SwiftUI
+import AppKit
+import Combine
+import Darwin
+import Foundation
+
+// MARK: - Shell + probing
+
+struct CmdResult {
+    let exit: Int32
+    let out: String
+    let err: String
+    let timedOut: Bool
+
+    var ok: Bool { exit == 0 && !timedOut }
+
+    var message: String {
+        let e = err.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !e.isEmpty { return String(e.suffix(280)) }
+        let o = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !o.isEmpty { return String(o.suffix(280)) }
+        return timedOut ? "timed out" : "exit code \(exit)"
+    }
+}
+
+enum Shell {
+    static let home = FileManager.default.homeDirectoryForCurrentUser.path
+    static let pathPrefix = "\(home)/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/opt/homebrew/share/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    static func env() -> [String: String] {
+        var e = ProcessInfo.processInfo.environment
+        let existing = e["PATH"] ?? ""
+        e["PATH"] = existing.isEmpty ? pathPrefix : "\(pathPrefix):\(existing)"
+        e["HOME"] = home
+        return e
+    }
+
+    static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 45, env: [String: String]? = nil) -> CmdResult {
+        let tmp = NSTemporaryDirectory()
+        let token = UUID().uuidString
+        let outURL = URL(fileURLWithPath: tmp + "cloudlab-\(token).out")
+        let errURL = URL(fileURLWithPath: tmp + "cloudlab-\(token).err")
+        FileManager.default.createFile(atPath: outURL.path, contents: nil)
+        FileManager.default.createFile(atPath: errURL.path, contents: nil)
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [exe] + args
+        process.environment = env ?? Self.env()
+        process.standardInput = FileHandle.nullDevice
+        guard let outHandle = try? FileHandle(forWritingTo: outURL),
+              let errHandle = try? FileHandle(forWritingTo: errURL) else {
+            return CmdResult(exit: 127, out: "", err: "could not open temp files", timedOut: false)
+        }
+        process.standardOutput = outHandle
+        process.standardError = errHandle
+
+        do {
+            try process.run()
+        } catch {
+            try? outHandle.close()
+            try? errHandle.close()
+            try? FileManager.default.removeItem(at: outURL)
+            try? FileManager.default.removeItem(at: errURL)
+            return CmdResult(exit: 127, out: "", err: error.localizedDescription, timedOut: false)
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        var timedOut = false
+        while process.isRunning && Date() < deadline {
+            usleep(40_000)
+        }
+        if process.isRunning {
+            timedOut = true
+            process.terminate()
+            usleep(250_000)
+            if process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+            }
+        }
+        process.waitUntilExit()
+        try? outHandle.close()
+        try? errHandle.close()
+
+        let out = (try? String(contentsOf: outURL, encoding: .utf8)) ?? ""
+        let err = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
+        try? FileManager.default.removeItem(at: outURL)
+        try? FileManager.default.removeItem(at: errURL)
+        return CmdResult(exit: timedOut ? 124 : process.terminationStatus, out: out, err: err, timedOut: timedOut)
+    }
+}
+
+func portOpen(_ port: Int) -> Bool {
+    let fd = socket(AF_INET, SOCK_STREAM, 0)
+    if fd < 0 { return false }
+    defer { close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = in_port_t(UInt16(port).bigEndian)
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+    let result = withUnsafePointer(to: &addr) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    return result == 0
+}
+
+// MARK: - Models
+
+enum ComponentState: String {
+    case running, stopped, starting, blocked, notInstalled, error, unknown
+
+    var label: String {
+        switch self {
+        case .running: return "Running"
+        case .stopped: return "Stopped"
+        case .starting: return "Starting"
+        case .blocked: return "Needs Docker"
+        case .notInstalled: return "Not installed"
+        case .error: return "Error"
+        case .unknown: return "Unknown"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .running: return .green
+        case .stopped: return Color(red: 0.52, green: 0.54, blue: 0.58)
+        case .starting, .blocked: return .orange
+        case .notInstalled, .error: return .red
+        case .unknown: return .gray
+        }
+    }
+}
+
+struct ColimaStatus {
+    var installed = false
+    var running = false
+    var cpus = 0
+    var memory = 0
+    var disk = 0
+    var arch = ""
+    var runtime = ""
+    var detail = "Checking…"
+}
+
+struct DockerStatus {
+    var reachable = false
+    var version = ""
+    var arch = ""
+    var detail = "Checking…"
+    var error = ""
+}
+
+struct ServiceChip: Identifiable {
+    let name: String
+    let port: Int
+    let sublabel: String
+    let open: Bool
+    var id: String { name }
+}
+
+struct LocalCloudStatus {
+    var installed = false
+    var state: ComponentState = .unknown
+    var gatewayUp = false
+    var image = ""
+    var serviceCount = 0
+    var detail = "Checking…"
+    var version = ""
+    var chips: [ServiceChip] = []
+    var containerHealth = ""
+    var exitCode: Int? = nil
+    var oomKilled = false
+    var finishedAt = ""
+}
+
+struct LocalStackStatus {
+    var installed = false
+    var containerExists = false
+    var state: ComponentState = .unknown
+    var containerHealth = ""
+    var image = ""
+    var availableServices = 0
+    var version = ""
+    var detail = "Checking…"
+    var chips: [ServiceChip] = []
+    var exitCode: Int = 0
+    var oomKilled = false
+    var finishedAt = ""
+}
+
+struct Snapshot {
+    var colima = ColimaStatus()
+    var docker = DockerStatus()
+    var gcp = LocalCloudStatus()
+    var aws = LocalStackStatus()
+    var capturedAt = Date()
+}
+
+enum Probe {
+    static let gcpChipDefs: [(String, Int)] = [
+        ("Gateway", 5380), ("GCS", 5382), ("Pub/Sub", 5383), ("Firestore", 5384),
+        ("Bigtable", 5385), ("Spanner", 5386), ("BigQuery", 5388), ("Redis", 5390),
+        ("Cloud SQL", 5391), ("MySQL", 5406)
+    ]
+
+    static let awsChipDefs: [(String, String)] = [
+        ("S3", "s3"), ("DynamoDB", "dynamodb"), ("SQS", "sqs"), ("SNS", "sns"),
+        ("Lambda", "lambda"), ("IAM", "iam"), ("EC2", "ec2"), ("CloudFormation", "cloudformation"),
+        ("KMS", "kms"), ("Secrets", "secretsmanager")
+    ]
+
+    static func collect(env: [String: String] = Shell.env()) -> Snapshot {
+        let colima = collectColima(env: env)
+        let docker = collectDocker(env: env, colima: colima)
+        var snap = Snapshot()
+        snap.colima = colima
+        snap.docker = docker
+        snap.gcp = collectGCP(env: env, colima: colima, docker: docker)
+        snap.aws = collectAWS(env: env, docker: docker)
+        return snap
+    }
+
+    private static func parseJSONObjects(_ data: Data) -> [[String: Any]] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) else { return [] }
+        if let arr = obj as? [[String: Any]] { return arr }
+        if let dict = obj as? [String: Any] { return [dict] }
+        return []
+    }
+
+    private static func formatBytes(_ b: Int) -> String {
+        guard b > 0 else { return "?" }
+        let gb = Double(b) / 1_073_741_824.0
+        if gb >= 1 {
+            return gb == gb.rounded() ? String(format: "%.0f GB", gb) : String(format: "%.1f GB", gb)
+        }
+        return String(format: "%.0f MB", Double(b) / 1_048_576.0)
+    }
+
+    static func collectColima(env: [String: String]) -> ColimaStatus {
+        var s = ColimaStatus()
+        let r = Shell.run("colima", ["list", "--json"], timeout: 10, env: env)
+        guard r.ok, let data = r.out.data(using: .utf8) else {
+            s.installed = r.exit != 127
+            s.detail = s.installed ? "Could not read Colima status: \(r.message)" : "Colima CLI not found"
+            return s
+        }
+        s.installed = true
+        let objects = parseJSONObjects(data)
+        guard let o = objects.first(where: { ($0["name"] as? String) == "default" }) ?? objects.first else {
+            s.detail = "No default Colima profile found"
+            return s
+        }
+        s.running = ((o["status"] as? String) ?? "").lowercased() == "running"
+        s.cpus = o["cpus"] as? Int ?? 0
+        s.memory = o["memory"] as? Int ?? 0
+        s.disk = o["disk"] as? Int ?? 0
+        s.arch = o["arch"] as? String ?? ""
+        s.runtime = o["runtime"] as? String ?? ""
+        let specs = "\(s.cpus) CPU · \(formatBytes(s.memory)) RAM · \(formatBytes(s.disk)) disk · \(s.arch) · \(s.runtime)"
+        s.detail = s.running ? specs : "Stopped. \(specs)"
+        return s
+    }
+
+    static func collectDocker(env: [String: String], colima: ColimaStatus) -> DockerStatus {
+        var s = DockerStatus()
+        let r = Shell.run("docker", ["info", "--format", "{{.ServerVersion}}|{{.Architecture}}"], timeout: 8, env: env)
+        if r.ok {
+            let parts = r.out.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "|")
+            s.reachable = true
+            s.version = parts.first ?? ""
+            s.arch = parts.count > 1 ? parts[1] : ""
+            s.detail = "Engine \(s.version) · \(s.arch)"
+        } else {
+            s.error = r.message
+            if r.exit == 127 {
+                s.detail = "Docker CLI not found"
+            } else if colima.running {
+                s.detail = "Colima is running but the engine is not answering."
+            } else {
+                s.detail = "Not reachable. Start Colima to connect."
+            }
+        }
+        return s
+    }
+
+    static func collectGCP(env: [String: String], colima: ColimaStatus, docker: DockerStatus) -> LocalCloudStatus {
+        var s = LocalCloudStatus()
+        s.installed = FileManager.default.isExecutableFile(atPath: "\(Shell.home)/.local/bin/localcloud")
+        s.chips = gcpChipDefs.map { ServiceChip(name: $0.0, port: $0.1, sublabel: ":\($0.1)", open: false) }
+
+        if s.installed {
+            let vr = Shell.run("localcloud", ["--version"], timeout: 8, env: env)
+            if vr.ok {
+                let parts = vr.out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
+                if parts.count >= 2 { s.version = String(parts[1]) }
+            }
+        }
+
+        guard s.installed else {
+            s.state = .notInstalled
+            s.detail = "LocalCloud CLI not found at ~/.local/bin/localcloud"
+            return s
+        }
+
+        guard colima.running, docker.reachable else {
+            s.state = .blocked
+            s.detail = "Docker is not running. Start Colima, then start LocalCloud."
+            return s
+        }
+
+        let r = Shell.run("localcloud", ["status", "--verbose"], timeout: 20, env: env)
+        guard r.ok, let data = r.out.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            s.state = .stopped
+            s.detail = "No LocalCloud runtime found yet. Press Start to create one."
+            return s
+        }
+
+        let statusStr = (obj["status"] as? String ?? "").lowercased()
+        let container = obj["container"] as? [String: Any] ?? [:]
+        let containerState = (container["state"] as? String ?? "").lowercased()
+        let health = (container["health"] as? String ?? "").lowercased()
+        let image = container["actual_image"] as? String ?? (container["configured_image"] as? String ?? "")
+        s.image = image
+        s.containerHealth = health
+        if let services = obj["services"] as? [String] { s.serviceCount = services.count }
+
+        let running = statusStr == "running" || containerState == "running"
+        s.gatewayUp = portOpen(5380)
+
+        if running {
+            let ready = s.gatewayUp && Shell.run("curl", ["-fsS", "--max-time", "2", "http://127.0.0.1:5380/readiness"], timeout: 4, env: env).ok
+            if ready {
+                s.state = .running
+                let count = s.serviceCount > 0 ? s.serviceCount : 23
+                s.detail = "Gateway ready · \(count) services · \(image)"
+                s.chips = gcpChipDefs.map { ServiceChip(name: $0.0, port: $0.1, sublabel: ":\($0.1)", open: portOpen($0.1)) }
+            } else {
+                s.state = .starting
+                s.detail = "Container is up · waiting for the gateway on :5380\n\(image)"
+            }
+        } else if statusStr == "stopped" || containerState == "exited" || containerState == "created" {
+            let ir = Shell.run("docker", ["inspect", "localcloud", "--format", "{{json .State}}"], timeout: 8, env: env)
+            if ir.ok, let d = ir.out.data(using: .utf8), let st = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                s.exitCode = st["ExitCode"] as? Int ?? 0
+                s.oomKilled = st["OOMKilled"] as? Bool ?? false
+                s.finishedAt = st["FinishedAt"] as? String ?? ""
+            }
+            let code = s.exitCode ?? 0
+            if s.oomKilled || code != 0 {
+                s.state = .error
+                s.detail = "\(s.oomKilled ? "Killed (out of memory)" : "Exited with code \(code)") · data persists · see logs\n\(image)"
+            } else {
+                s.state = .stopped
+                s.detail = "Stopped · gateway offline · data persists\n\(health.isEmpty ? "" : "last health: \(health) · ")\(image)"
+            }
+        } else {
+            s.state = .stopped
+            s.detail = "Stopped\n\(image)"
+        }
+        return s
+    }
+
+    static func collectAWS(env: [String: String], docker: DockerStatus) -> LocalStackStatus {
+        var s = LocalStackStatus()
+        func closedChips() -> [ServiceChip] {
+            awsChipDefs.map { ServiceChip(name: $0.0, port: 4566, sublabel: "", open: false) }
+        }
+        s.chips = closedChips()
+
+        guard docker.reachable else {
+            s.state = .blocked
+            s.detail = "Docker is not running. Start Colima, then start LocalStack."
+            return s
+        }
+
+        let r = Shell.run("docker", ["inspect", "localstack"], timeout: 10, env: env)
+        guard r.ok, let data = r.out.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let container = arr.first else {
+            s.state = .stopped
+            s.detail = "Container not created yet. Press Start to create it."
+            return s
+        }
+
+        s.containerExists = true
+        s.installed = true
+        let state = container["State"] as? [String: Any] ?? [:]
+        let containerStatus = (state["Status"] as? String ?? "").lowercased()
+        s.containerHealth = ((state["Health"] as? [String: Any])?["Status"] as? String ?? "").lowercased()
+        s.exitCode = state["ExitCode"] as? Int ?? 0
+        s.oomKilled = state["OOMKilled"] as? Bool ?? false
+        s.finishedAt = state["FinishedAt"] as? String ?? ""
+        let config = container["Config"] as? [String: Any] ?? [:]
+        s.image = config["Image"] as? String ?? ""
+
+        if containerStatus == "running" {
+            let up = portOpen(4566)
+            let hr = Shell.run("curl", ["-fsS", "--max-time", "2", "http://127.0.0.1:4566/_localstack/health"], timeout: 4, env: env)
+            var available = Set<String>()
+            var edition = ""
+            var version = ""
+            if hr.ok, let d = hr.out.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                edition = obj["edition"] as? String ?? ""
+                version = obj["version"] as? String ?? ""
+                if let services = obj["services"] as? [String: String] {
+                    for (k, v) in services where v == "available" || v == "running" { available.insert(k) }
+                    s.availableServices = available.count
+                }
+            }
+            if version.isEmpty {
+                let parts = s.image.split(separator: ":")
+                version = parts.count > 1 ? String(parts.last!) : ""
+            }
+            s.version = version
+            if up && hr.ok {
+                s.state = .running
+                let editionText = edition.isEmpty ? "" : "\(edition.prefix(1).uppercased())\(edition.dropFirst()) · "
+                s.detail = "\(s.availableServices) services available · \(editionText)\(version.isEmpty ? "" : "v\(version)") · :4566\n\(s.image)"
+                s.chips = awsChipDefs.map { ServiceChip(name: $0.0, port: 4566, sublabel: "", open: available.contains($0.1)) }
+            } else {
+                s.state = .starting
+                s.detail = "Container is up · waiting for the API on :4566\n\(s.image)"
+            }
+        } else if containerStatus == "restarting" {
+            s.state = .starting
+            s.detail = "Container is restarting…\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        } else if s.oomKilled || s.exitCode != 0 {
+            s.state = .error
+            s.detail = "\(s.oomKilled ? "Killed (out of memory)" : "Exited with code \(s.exitCode)") · data persists · see logs\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        } else {
+            s.state = .stopped
+            s.detail = "Stopped · data persists\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        }
+        return s
+    }
+
+    static func describe(_ snap: Snapshot) -> String {
+        var lines: [String] = []
+        lines.append("colima: \(snap.colima.running ? "running" : "stopped") installed=\(snap.colima.installed) | \(snap.colima.detail)")
+        lines.append("docker: \(snap.docker.reachable ? "reachable" : "offline") | \(snap.docker.detail)")
+        lines.append("gcp: \(snap.gcp.state.rawValue) version=\(snap.gcp.version) services=\(snap.gcp.serviceCount) gateway=\(snap.gcp.gatewayUp) chipsOpen=\(snap.gcp.chips.filter { $0.open }.count) | \(snap.gcp.detail.replacingOccurrences(of: "\n", with: " / "))")
+        lines.append("aws: \(snap.aws.state.rawValue) version=\(snap.aws.version) available=\(snap.aws.availableServices) chipsOpen=\(snap.aws.chips.filter { $0.open }.count) | \(snap.aws.detail.replacingOccurrences(of: "\n", with: " / "))")
+        return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Problems and diagnostics
+
+struct Problem: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let detail: String
+    let target: LogTarget?
+    let staticText: String?
+}
+
+struct ProblemScanResult {
+    var problems: [Problem] = []
+    var transient: [String: Date] = [:]
+}
+
+enum ProblemScan {
+    static let dockerGrace: TimeInterval = 12
+    static let startGrace: TimeInterval = 45
+
+    static func run(_ snap: Snapshot, transient previous: [String: Date], now: Date = Date()) -> ProblemScanResult {
+        var result = ProblemScanResult()
+        var next: [String: Date] = [:]
+
+        func elapsed(_ id: String, active: Bool, grace: TimeInterval) -> TimeInterval? {
+            guard active else { return nil }
+            let since = previous[id] ?? now
+            next[id] = since
+            let seconds = now.timeIntervalSince(since)
+            return seconds >= grace ? seconds : nil
+        }
+
+        if !snap.colima.installed {
+            result.problems.append(Problem(
+                id: "colima-missing",
+                title: "Colima CLI not found",
+                detail: "Colima is required to run Docker and both cloud runtimes.",
+                target: nil,
+                staticText: "The colima executable was not found on PATH.\n\nInstall Colima and the Docker CLI with Homebrew:\n  brew install colima docker\n\nThen open Cloud Lab again."
+            ))
+        }
+
+        if snap.colima.running && !snap.docker.reachable,
+           let seconds = elapsed("docker-down", active: true, grace: dockerGrace) {
+            let raw = snap.docker.error.isEmpty ? snap.docker.detail : snap.docker.error
+            result.problems.append(Problem(
+                id: "docker-down",
+                title: "Docker engine is not answering",
+                detail: "Colima reports running, but Docker requests have been failing for \(Int(seconds))s.",
+                target: nil,
+                staticText: "$ docker info\n\(raw)\n\nColima is running but the Docker engine did not answer.\nRestart Colima from its card (Stop, then Start), or in a terminal:\n  colima stop && colima start"
+            ))
+        }
+
+        if snap.gcp.state == .error {
+            let code = snap.gcp.exitCode ?? 0
+            let stamp = snap.gcp.finishedAt.isEmpty ? String(code) : snap.gcp.finishedAt
+            result.problems.append(Problem(
+                id: "gcp-crashed-\(stamp)",
+                title: snap.gcp.oomKilled ? "LocalCloud was killed (out of memory)" : "LocalCloud crashed with exit code \(code)",
+                detail: "The LocalCloud container stopped on its own. Showing its last output.",
+                target: .localCloud,
+                staticText: nil
+            ))
+        }
+
+        if snap.aws.state == .error {
+            let stamp = snap.aws.finishedAt.isEmpty ? String(snap.aws.exitCode) : snap.aws.finishedAt
+            result.problems.append(Problem(
+                id: "aws-crashed-\(stamp)",
+                title: snap.aws.oomKilled ? "LocalStack was killed (out of memory)" : "LocalStack crashed with exit code \(snap.aws.exitCode)",
+                detail: "The LocalStack container stopped on its own. Showing its last output.",
+                target: .localStack,
+                staticText: nil
+            ))
+        }
+
+        if snap.gcp.installed && snap.gcp.state == .starting,
+           let seconds = elapsed("gcp-stuck", active: true, grace: startGrace) {
+            let health = snap.gcp.containerHealth.isEmpty ? "unknown" : snap.gcp.containerHealth
+            result.problems.append(Problem(
+                id: "gcp-stuck",
+                title: "LocalCloud is not ready",
+                detail: "Still starting after \(Int(seconds))s · container health: \(health) · gateway :5380 is not answering.",
+                target: .localCloud,
+                staticText: nil
+            ))
+        }
+
+        if snap.aws.containerExists && snap.aws.state == .starting,
+           let seconds = elapsed("aws-stuck", active: true, grace: startGrace) {
+            let health = snap.aws.containerHealth.isEmpty ? "unknown" : snap.aws.containerHealth
+            result.problems.append(Problem(
+                id: "aws-stuck",
+                title: "LocalStack is not ready",
+                detail: "Still starting after \(Int(seconds))s · container health: \(health) · API :4566 is not answering.",
+                target: .localStack,
+                staticText: nil
+            ))
+        }
+
+        result.transient = next
+        return result
+    }
+}
+
+func problemScanSelfTest() -> Bool {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var snap = Snapshot()
+    snap.colima.installed = true
+    snap.colima.running = true
+    snap.docker.reachable = true
+    snap.gcp.installed = true
+    snap.gcp.state = .starting
+
+    var r = ProblemScan.run(snap, transient: [:], now: t0)
+    guard r.problems.isEmpty else { return false }
+
+    r = ProblemScan.run(snap, transient: r.transient, now: t0.addingTimeInterval(46))
+    guard r.problems.contains(where: { $0.id == "gcp-stuck" && $0.target == .localCloud }) else { return false }
+
+    snap.gcp.state = .running
+    r = ProblemScan.run(snap, transient: r.transient, now: t0.addingTimeInterval(50))
+    guard r.problems.isEmpty, r.transient.isEmpty else { return false }
+
+    snap.aws.containerExists = true
+    snap.aws.state = .error
+    snap.aws.exitCode = 137
+    snap.aws.finishedAt = "2026-01-01T00:00:00Z"
+    r = ProblemScan.run(snap, transient: [:], now: t0)
+    guard r.problems.contains(where: { $0.id.hasPrefix("aws-crashed-") && $0.target == .localStack }) else { return false }
+
+    snap.docker.reachable = false
+    r = ProblemScan.run(snap, transient: [:], now: t0)
+    guard !r.problems.contains(where: { $0.id == "docker-down" }) else { return false }
+    r = ProblemScan.run(snap, transient: r.transient, now: t0.addingTimeInterval(13))
+    guard r.problems.contains(where: { $0.id == "docker-down" }) else { return false }
+
+    snap = Snapshot()
+    snap.colima.installed = true
+    snap.colima.running = true
+    snap.docker.reachable = true
+    snap.gcp.installed = true
+    snap.gcp.state = .running
+    snap.aws.containerExists = true
+    snap.aws.state = .running
+    r = ProblemScan.run(snap, transient: [:], now: t0)
+    return r.problems.isEmpty
+}
+
+// MARK: - Actions
+
+typealias CommandStep = (exe: String, args: [String], timeout: TimeInterval)
+
+enum Scripts {
+    static let terminalLauncher = """
+    #!/bin/zsh
+    # Interactive shell with the local emulator environment loaded (Cloud Lab "New terminal").
+    source "$HOME/cloud-emulators/env.sh" || exit 1
+    echo "Cloud Lab shell: AWS -> LocalStack http://127.0.0.1:4566 · GCP -> LocalCloud http://127.0.0.1:5380"
+    echo "Run 'exit' to leave the emulator environment."
+    exec /bin/zsh -i
+    """
+}
+
+enum ResetTarget {
+    case localCloud, localStack
+}
+
+// MARK: - App model
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var snapshot: Snapshot?
+    @Published var refreshing = false
+    @Published var busy = false
+    @Published var busyLabel = ""
+    @Published var message: String?
+    @Published var messageIsError = false
+    @Published var showLogs = false
+    @Published var showResources = false
+    @Published var logsTitle = ""
+    @Published var logsSubtitle = "Last 250 lines"
+    @Published var logsText = ""
+    @Published var logsLoading = false
+    @Published var problems: [Problem] = []
+    @Published var errorLogsTitle: String?
+    @Published var pendingReset: ResetTarget?
+    @Published var showKeyboardHelp = false
+    @Published var keyboardSelected: String?
+
+    let resourceSheet = ResourceSheetState()
+    var keyboardFrames: [String: CGRect] = [:]
+
+    private var errorLogsText = ""
+    private var transientSince: [String: Date] = [:]
+    private var autoShownProblems = Set<String>()
+    private var logsToken = UUID()
+    private var timer: AnyCancellable?
+    private var keyMonitor: Any?
+    private var pendingGAt: Date?
+
+    let env = Shell.env()
+
+    init() {
+        refresh()
+        timer = Timer.publish(every: 2.5, on: .main, in: .common)
+            .autoconnect()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.refresh() }
+            }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return MainActor.assumeIsolated { self.handleKeyEvent(event) }
+        }
+    }
+
+    deinit {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    }
+
+    var colima: ColimaStatus { snapshot?.colima ?? ColimaStatus() }
+    var docker: DockerStatus { snapshot?.docker ?? DockerStatus() }
+    var gcp: LocalCloudStatus { snapshot?.gcp ?? LocalCloudStatus() }
+    var aws: LocalStackStatus { snapshot?.aws ?? LocalStackStatus() }
+
+    var gcpActive: Bool { gcp.state == .running || gcp.state == .starting }
+    var awsActive: Bool { aws.state == .running || aws.state == .starting }
+    var anyActive: Bool { colima.running || docker.reachable || gcpActive || awsActive }
+    var everythingRunning: Bool { colima.running && docker.reachable && gcp.state == .running && aws.state == .running }
+
+    var overallText: String {
+        if everythingRunning { return "Everything running" }
+        if anyActive { return "Partly running" }
+        return "Everything stopped"
+    }
+
+    var overallColor: Color {
+        if everythingRunning { return .green }
+        if anyActive { return .orange }
+        return Color(red: 0.52, green: 0.54, blue: 0.58)
+    }
+
+    var versionsText: String {
+        var parts: [String] = []
+        if !gcp.version.isEmpty { parts.append("LocalCloud \(gcp.version)") }
+        if !aws.version.isEmpty { parts.append("LocalStack \(aws.version)") }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    func refresh() {
+        guard !refreshing, !busy else { return }
+        refreshing = true
+        let env = self.env
+        DispatchQueue.global(qos: .userInitiated).async {
+            let snap = Probe.collect(env: env)
+            DispatchQueue.main.async {
+                self.snapshot = snap
+                self.refreshing = false
+                self.evaluateProblems(snap)
+            }
+        }
+    }
+
+    private func evaluateProblems(_ snap: Snapshot) {
+        let scan = ProblemScan.run(snap, transient: transientSince, now: Date())
+        transientSince = scan.transient
+        let ids = Set(scan.problems.map(\.id))
+        autoShownProblems.formIntersection(ids)
+        let fresh = scan.problems.filter { !autoShownProblems.contains($0.id) }
+        problems = scan.problems
+        for p in fresh {
+            autoShownProblems.insert(p.id)
+            if !showLogs && !busy {
+                showProblem(p)
+            }
+        }
+    }
+
+    private func step(_ exe: String, _ args: [String], _ timeout: TimeInterval = 60) -> CommandStep {
+        (exe, args, timeout)
+    }
+
+    private func colimaStartSteps() -> [CommandStep] {
+        colima.running ? [] : [step("colima", ["start", "--vz-rosetta", "--cpu", "4", "--memory", "8", "--disk", "60"], 300)]
+    }
+
+    private func localStackRunStep(_ mode: String, timeout: TimeInterval = 180) -> CommandStep {
+        step("/usr/bin/python3", ["\(Shell.home)/cloud-emulators/localstack-run.py", mode], timeout)
+    }
+
+    private func perform(_ label: String, steps: [CommandStep], ignoreFailure: Bool = false, doneMessage: String? = nil) {
+        guard !busy else { return }
+        if steps.isEmpty {
+            message = doneMessage ?? "\(label): nothing to do"
+            messageIsError = false
+            return
+        }
+        busy = true
+        busyLabel = label
+        message = nil
+        let env = self.env
+        DispatchQueue.global(qos: .userInitiated).async {
+            var failure: (step: CommandStep, result: CmdResult)?
+            for s in steps {
+                let r = Shell.run(s.exe, s.args, timeout: s.timeout, env: env)
+                if !r.ok {
+                    if failure == nil { failure = (s, r) }
+                    if !ignoreFailure { break }
+                }
+            }
+            let failureText = failure.map { AppModel.diagnostic(step: $0.step, result: $0.result) }
+            DispatchQueue.main.async {
+                self.busy = false
+                if let f = failure, let text = failureText {
+                    self.message = "\(label) failed: \(f.result.message)"
+                    self.messageIsError = true
+                    self.errorLogsTitle = "\(label) failed"
+                    self.errorLogsText = text
+                    self.logsToken = UUID()
+                    self.logsTitle = "\(label) failed"
+                    self.logsSubtitle = "Error output"
+                    self.logsText = text
+                    self.logsLoading = false
+                    self.showLogs = true
+                } else {
+                    self.message = doneMessage ?? "\(label) complete"
+                    self.messageIsError = false
+                    self.errorLogsTitle = nil
+                    self.errorLogsText = ""
+                }
+                self.refresh()
+            }
+        }
+    }
+
+    // Dependency actions
+    func startColima() {
+        perform("Start Colima", steps: [step("colima", ["start", "--vz-rosetta", "--cpu", "4", "--memory", "8", "--disk", "60"], 300)])
+    }
+
+    func stopColima() {
+        perform("Stop Colima (also stops both clouds)", steps: [step("colima", ["stop"], 120)])
+    }
+
+    // GCP actions
+    func startGCP() {
+        perform("Start LocalCloud", steps: colimaStartSteps() + [step("localcloud", ["start", "--local-only", "--tail", "0"], 300)])
+    }
+
+    func stopGCP() {
+        perform("Stop LocalCloud", steps: [step("localcloud", ["stop"], 90)])
+    }
+
+    func restartGCP() {
+        if gcpActive {
+            perform("Restart LocalCloud", steps: [step("localcloud", ["restart", "--local-only", "--tail", "0"], 300)])
+        } else {
+            startGCP()
+        }
+    }
+
+    // AWS actions
+    func startAWS() {
+        perform("Start LocalStack", steps: colimaStartSteps() + [localStackRunStep("ensure")])
+    }
+
+    func stopAWS() {
+        perform("Stop LocalStack", steps: [step("docker", ["stop", "localstack"], 60)])
+    }
+
+    func restartAWS() {
+        if aws.containerExists {
+            perform("Restart LocalStack", steps: colimaStartSteps() + [localStackRunStep("restart")])
+        } else {
+            startAWS()
+        }
+    }
+
+    // Combined actions
+    func startAll() {
+        var steps = colimaStartSteps()
+        steps.append(localStackRunStep("ensure"))
+        steps.append(step("localcloud", ["start", "--local-only", "--tail", "0"], 300))
+        perform("Start everything", steps: steps)
+    }
+
+    // Resource allocation
+    @discardableResult
+    func applyResources(_ plan: ResourcePlan) -> String? {
+        guard !busy else { return "Another action is still running. Wait for it to finish." }
+        let budget = ResourceBudget.current(colimaBytes: UInt64(max(0, colima.memory)))
+        if let issue = plan.validationIssue(budgetMiB: budget.capMiB) { return issue }
+
+        let hadSaved = FileManager.default.fileExists(atPath: ResourceStore.resourcesURL.path)
+        let previous = ResourcePlan.load()
+        if let error = ResourceStore.apply(plan: plan, env: env) {
+            message = "Resource allocation failed: \(error)"
+            messageIsError = true
+            errorLogsTitle = nil
+            errorLogsText = ""
+            return error
+        }
+
+        let gcpChanged = !hadSaved
+            || previous.totalMiB(for: .gcp) != plan.totalMiB(for: .gcp)
+            || previous.enabledServiceIDs(for: .gcp) != plan.enabledServiceIDs(for: .gcp)
+            || ResourceValues.bigqueryMemory(previous) != ResourceValues.bigqueryMemory(plan)
+            || ResourceValues.memorystoreMaxMemory(previous) != ResourceValues.memorystoreMaxMemory(plan)
+            || ResourceValues.cloudsqlBufferPool(previous) != ResourceValues.cloudsqlBufferPool(plan)
+        let awsChanged = !hadSaved
+            || previous.totalMiB(for: .aws) != plan.totalMiB(for: .aws)
+            || previous.enabledServiceIDs(for: .aws) != plan.enabledServiceIDs(for: .aws)
+
+        let gcpRunning = gcpActive
+        let awsRunning = awsActive && docker.reachable
+        var steps: [CommandStep] = []
+        if gcpRunning && gcpChanged {
+            steps.append(step("localcloud", ["restart", "--local-only", "--no-pull", "--tail", "0"], 240))
+        }
+        if awsRunning && awsChanged {
+            steps.append(localStackRunStep("ensure"))
+        }
+
+        let gcpNote: String
+        if !gcpRunning { gcpNote = "LocalCloud applies on next start" }
+        else if gcpChanged { gcpNote = "LocalCloud restarting" }
+        else { gcpNote = "LocalCloud unchanged" }
+        let awsNote: String
+        if !awsRunning { awsNote = "LocalStack applies on next start" }
+        else if awsChanged { awsNote = "LocalStack updated" }
+        else { awsNote = "LocalStack unchanged" }
+        let done = "Resource allocation applied · \(gcpNote) · \(awsNote)"
+
+        if steps.isEmpty {
+            message = done
+            messageIsError = false
+            refresh()
+            return nil
+        }
+        perform("Apply resource allocation", steps: steps, doneMessage: done)
+        return nil
+    }
+
+    // MARK: - Keyboard navigation
+
+    func openResources(search: Bool = false) {
+        showKeyboardHelp = false
+        if showResources {
+            if search { resourceSheet.setSearchActive(true) }
+            return
+        }
+        resourceSheet.prepareForOpen(search: search)
+        showResources = true
+    }
+
+    var keyboardSelectedLabel: String? {
+        guard let sel = keyboardSelected else { return nil }
+        return mainKeyboardTargets().first(where: { $0.id == sel })?.label
+    }
+
+    func mainKeyboardTargets() -> [KeyboardTarget] {
+        var targets: [KeyboardTarget] = []
+        targets.append(KeyboardTarget(id: "refresh", label: "Refresh status") { [weak self] in self?.refresh() })
+        targets.append(KeyboardTarget(id: "menu", label: "Resource allocation") { [weak self] in self?.openResources() })
+        if !busy && messageIsError, errorLogsTitle != nil {
+            targets.append(KeyboardTarget(id: "errorLogs", label: "View error logs") { [weak self] in self?.showErrorLogs() })
+        }
+        for problem in problems {
+            let label = (problem.target == nil ? "Details" : "View logs") + ": " + problem.title
+            targets.append(KeyboardTarget(id: "problem.\(problem.id)", label: label) { [weak self] in self?.showProblem(problem) })
+        }
+        if !(busy || everythingRunning) {
+            targets.append(KeyboardTarget(id: "startAll", label: "Start Everything") { [weak self] in self?.startAll() })
+        }
+        if !(busy || !anyActive) {
+            targets.append(KeyboardTarget(id: "stopAll", label: "Stop Everything") { [weak self] in self?.stopAll() })
+        }
+        if !busy {
+            targets.append(KeyboardTarget(id: "health", label: "Health check") { [weak self] in self?.runHealthCheck() })
+        }
+        if !busy && colima.installed {
+            targets.append(KeyboardTarget(id: "colima.toggle", label: colima.running ? "Stop Colima" : "Start Colima") { [weak self] in
+                guard let self else { return }
+                if self.colima.running { self.stopColima() } else { self.startColima() }
+            })
+        }
+        if !busy {
+            if gcpActive {
+                targets.append(KeyboardTarget(id: "gcp.stop", label: "Stop LocalCloud") { [weak self] in self?.stopGCP() })
+                targets.append(KeyboardTarget(id: "gcp.restart", label: "Restart LocalCloud") { [weak self] in self?.restartGCP() })
+                if gcp.gatewayUp {
+                    targets.append(KeyboardTarget(id: "gcp.console", label: "Open LocalCloud Console") { [weak self] in self?.openConsole() })
+                }
+            } else if gcp.installed {
+                targets.append(KeyboardTarget(id: "gcp.start", label: "Start LocalCloud") { [weak self] in self?.startGCP() })
+            }
+            targets.append(KeyboardTarget(id: "gcp.logs", label: "LocalCloud logs") { [weak self] in self?.openLogs(.localCloud) })
+            if awsActive {
+                targets.append(KeyboardTarget(id: "aws.stop", label: "Stop LocalStack") { [weak self] in self?.stopAWS() })
+                targets.append(KeyboardTarget(id: "aws.restart", label: "Restart LocalStack") { [weak self] in self?.restartAWS() })
+            } else {
+                targets.append(KeyboardTarget(id: "aws.start", label: "Start LocalStack") { [weak self] in self?.startAWS() })
+            }
+            targets.append(KeyboardTarget(id: "aws.logs", label: "LocalStack logs") { [weak self] in self?.openLogs(.localStack) })
+        }
+        if !busy && gcp.installed && docker.reachable {
+            targets.append(KeyboardTarget(id: "gcp.reset", label: "Reset LocalCloud data") { [weak self] in self?.pendingReset = .localCloud })
+        }
+        if !busy && aws.containerExists && docker.reachable {
+            targets.append(KeyboardTarget(id: "aws.reset", label: "Reset LocalStack data") { [weak self] in self?.pendingReset = .localStack })
+        }
+        targets.append(KeyboardTarget(id: "terminal.new", label: "New terminal") { [weak self] in self?.openTerminal() })
+        targets.append(KeyboardTarget(id: "terminal.copy", label: "Copy terminal setup command") { [weak self] in self?.copyEnv() })
+        return targets
+    }
+
+    private func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
+        if showResources {
+            let budget = ResourceBudget.current(colimaBytes: UInt64(max(0, colima.memory)))
+            switch resourceSheet.handleKey(event, budgetMiB: budget.capMiB) {
+            case .handled: return nil
+            case .close:
+                showResources = false
+                return nil
+            case .pass: return event
+            }
+        }
+
+        let mods = event.modifierFlags.intersection([.command, .control, .option])
+        if showKeyboardHelp {
+            if mods.isEmpty {
+                let chars = event.characters ?? ""
+                if event.keyCode == 53 || chars == "?" || chars == "\u{1b}" {
+                    showKeyboardHelp = false
+                }
+                return nil
+            }
+            return event
+        }
+        if showLogs || pendingReset != nil { return event }
+        guard let window = NSApp.keyWindow, window.title == "Cloud Lab", window.sheetParent == nil else { return event }
+        if !mods.isEmpty { return event }
+        return handleMainKey(event)
+    }
+
+    private func handleMainKey(_ event: NSEvent) -> NSEvent? {
+        let keyCode = event.keyCode
+        let chars = event.characters ?? ""
+        let shift = event.modifierFlags.contains(.shift)
+
+        if keyCode == 53 {
+            keyboardSelected = nil
+            pendingGAt = nil
+            return nil
+        }
+        if keyCode == 48 {
+            pendingGAt = nil
+            moveMainSelection(shift ? -1 : 1)
+            return nil
+        }
+        if keyCode == 125 {
+            pendingGAt = nil
+            moveMainSelection(1)
+            return nil
+        }
+        if keyCode == 126 {
+            pendingGAt = nil
+            moveMainSelection(-1)
+            return nil
+        }
+        if keyCode == 123 {
+            pendingGAt = nil
+            moveMainSpatial(right: false)
+            return nil
+        }
+        if keyCode == 124 {
+            pendingGAt = nil
+            moveMainSpatial(right: true)
+            return nil
+        }
+        if keyCode == 36 || keyCode == 76 || keyCode == 49 || chars == " " || chars == "\r" {
+            pendingGAt = nil
+            activateKeyboardSelection()
+            return nil
+        }
+
+        switch chars {
+        case "/":
+            pendingGAt = nil
+            openResources(search: true)
+        case "?":
+            pendingGAt = nil
+            showKeyboardHelp = true
+        case "g":
+            let now = Date()
+            if let t = pendingGAt, now.timeIntervalSince(t) < 1.0 {
+                pendingGAt = nil
+                keyboardSelected = mainKeyboardTargets().first?.id
+            } else {
+                pendingGAt = now
+            }
+        case "G":
+            pendingGAt = nil
+            keyboardSelected = mainKeyboardTargets().last?.id
+        case "j":
+            pendingGAt = nil
+            moveMainSelection(1)
+        case "k":
+            pendingGAt = nil
+            moveMainSelection(-1)
+        case "h":
+            pendingGAt = nil
+            moveMainSpatial(right: false)
+        case "l":
+            pendingGAt = nil
+            moveMainSpatial(right: true)
+        default:
+            pendingGAt = nil
+            return event
+        }
+        return nil
+    }
+
+    private func moveMainSelection(_ delta: Int) {
+        let ids = mainKeyboardTargets().map(\.id)
+        guard !ids.isEmpty else {
+            keyboardSelected = nil
+            return
+        }
+        if let sel = keyboardSelected, let index = ids.firstIndex(of: sel) {
+            keyboardSelected = ids[min(max(0, index + delta), ids.count - 1)]
+        } else {
+            keyboardSelected = delta >= 0 ? ids.first : ids.last
+        }
+    }
+
+    private func moveMainSpatial(right: Bool) {
+        let ids = mainKeyboardTargets().map(\.id)
+        guard !ids.isEmpty else {
+            keyboardSelected = nil
+            return
+        }
+        if let sel = keyboardSelected, ids.contains(sel),
+           let next = KeyboardNav.movedSpatial(current: sel, right: right, ids: ids, frames: keyboardFrames) {
+            keyboardSelected = next
+        } else if keyboardSelected == nil || !ids.contains(keyboardSelected ?? "") {
+            keyboardSelected = ids.first
+        }
+    }
+
+    private func activateKeyboardSelection() {
+        let targets = mainKeyboardTargets()
+        guard let sel = keyboardSelected, let target = targets.first(where: { $0.id == sel }) else { return }
+        target.action()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let ids = self.mainKeyboardTargets().map(\.id)
+            if let cur = self.keyboardSelected, !ids.contains(cur) {
+                self.keyboardSelected = ids.first
+            }
+        }
+    }
+
+    func stopAll() {
+        var steps: [CommandStep] = []
+        if gcpActive { steps.append(step("localcloud", ["stop"], 90)) }
+        if docker.reachable && aws.containerExists && (awsActive || aws.state == .stopped) {
+            steps.append(step("docker", ["stop", "localstack"], 60))
+        }
+        if colima.running { steps.append(step("colima", ["stop"], 120)) }
+        perform("Stop everything", steps: steps, ignoreFailure: true)
+    }
+
+    func confirmPendingReset() {
+        guard let target = pendingReset else { return }
+        pendingReset = nil
+        switch target {
+        case .localCloud: resetGCP()
+        case .localStack: resetAWS()
+        }
+    }
+
+    func resetGCP() {
+        perform("Reset LocalCloud data", steps: [step("localcloud", ["reset", "--local-only"], 180)])
+    }
+
+    func resetAWS() {
+        perform("Reset LocalStack data", steps: [
+            step("docker", ["rm", "-f", "localstack"], 60),
+            step("docker", ["volume", "rm", "localstack_data"], 60)
+        ])
+    }
+
+    // Misc actions
+    func openConsole() {
+        guard let url = URL(string: "http://127.0.0.1:5380") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func openTerminal() {
+        let path = "\(Shell.home)/cloud-emulators/terminal.command"
+        let fm = FileManager.default
+        do {
+            if !fm.fileExists(atPath: path) {
+                try Scripts.terminalLauncher.write(toFile: path, atomically: true, encoding: .utf8)
+            }
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
+        } catch {
+            message = "Could not prepare terminal launcher: \(error.localizedDescription)"
+            messageIsError = true
+            return
+        }
+        if NSWorkspace.shared.open(URL(fileURLWithPath: path)) {
+            message = "Opened Terminal with the emulator environment"
+            messageIsError = false
+        } else {
+            message = "Could not open Terminal"
+            messageIsError = true
+        }
+    }
+
+    func runHealthCheck() {
+        guard !busy else { return }
+        busy = true
+        busyLabel = "Running health check"
+        message = nil
+        let snap = snapshot
+        let env = self.env
+        DispatchQueue.global(qos: .userInitiated).async {
+            let report = AppModel.healthReport(snapshot: snap, env: env)
+            DispatchQueue.main.async {
+                self.busy = false
+                if report.failed > 0 {
+                    self.message = "Health check: \(report.failed) failed, \(report.passed) passed"
+                    self.messageIsError = true
+                } else if report.passed == 0 {
+                    self.message = "Health check: nothing to test, both clouds are stopped"
+                    self.messageIsError = false
+                } else {
+                    self.message = "Health check passed: \(report.passed) checks" + (report.skipped > 0 ? " · \(report.skipped) skipped" : "")
+                    self.messageIsError = false
+                }
+                self.errorLogsTitle = nil
+                self.errorLogsText = ""
+                self.logsToken = UUID()
+                self.logsTitle = "Health check"
+                self.logsSubtitle = "End-to-end requests to LocalCloud and LocalStack"
+                self.logsText = report.text
+                self.logsLoading = false
+                self.showLogs = true
+                self.refresh()
+            }
+        }
+    }
+
+    nonisolated private static func healthReport(snapshot: Snapshot?, env: [String: String]) -> (text: String, passed: Int, failed: Int, skipped: Int) {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        var lines: [String] = ["Cloud Lab health check · \(df.string(from: Date()))"]
+        var passed = 0, failed = 0, skipped = 0
+        let prefix = "source \"$HOME/cloud-emulators/env.sh\" >/dev/null 2>&1 || { echo 'could not source ~/cloud-emulators/env.sh'; exit 1; }; "
+
+        func check(_ label: String, _ command: String) {
+            let r = Shell.run("/bin/zsh", ["-c", prefix + command], timeout: 25, env: env)
+            var detail = combined(r)
+                .replacingOccurrences(of: "\t", with: " · ")
+                .replacingOccurrences(of: "\n", with: ", ")
+            if r.timedOut { detail = "timed out after 25s" }
+            if detail.isEmpty { detail = r.ok ? "(none)" : "exit code \(r.exit)" }
+            if detail.count > 140 { detail = String(detail.prefix(139)) + "…" }
+            if r.ok { passed += 1 } else { failed += 1 }
+            let padded = label.count < 24 ? label.padding(toLength: 24, withPad: " ", startingAt: 0) : label
+            lines.append("  \(r.ok ? "PASS" : "FAIL")  \(padded)  \(detail)")
+        }
+
+        lines.append("")
+        lines.append("GCP · LocalCloud (:5380)")
+        if let g = snapshot?.gcp, g.state == .running {
+            check("Cloud Storage buckets", #"gcloud storage buckets list --format="value(name)""#)
+            check("Pub/Sub topics", #"gcloud pubsub topics list --format="value(name)" | sed "s#projects/[^/]*/topics/##""#)
+            check("Spanner instances", #"gcloud spanner instances list --format="value(name)""#)
+            check("BigQuery query", #"curl -fsS --max-time 6 "${BIGQUERY_EMULATOR_HOST%/}/bigquery/v2/projects/${GOOGLE_CLOUD_PROJECT}/queries" -H "Content-Type: application/json" -d '{"query":"SELECT 1 AS value","useLegacySql":false}' | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); print("rows=" + str(len(d.get("rows", []))))'"#)
+        } else {
+            lines.append("  SKIP  LocalCloud is not running")
+            skipped += 4
+        }
+
+        lines.append("")
+        lines.append("AWS · LocalStack (:4566)")
+        if let a = snapshot?.aws, a.state == .running {
+            check("STS caller identity", #"aws sts get-caller-identity --query "[Account, Arn]" --output text"#)
+            check("S3 buckets", #"aws s3api list-buckets --query "Buckets[].Name" --output text"#)
+            check("DynamoDB tables", #"aws dynamodb list-tables --query "TableNames" --output text"#)
+            check("SQS queues", #"aws sqs list-queues --query "QueueUrls" --output text"#)
+        } else {
+            lines.append("  SKIP  LocalStack is not running")
+            skipped += 4
+        }
+
+        lines.append("")
+        if failed > 0 {
+            lines.append("Result: \(failed) failed, \(passed) passed" + (skipped > 0 ? " · \(skipped) skipped (not running)" : ""))
+        } else if passed + failed == 0 {
+            lines.append("Result: nothing to test, both clouds are stopped")
+        } else {
+            lines.append("Result: all \(passed) checks passed" + (skipped > 0 ? " · \(skipped) skipped (not running)" : ""))
+        }
+        return (lines.joined(separator: "\n"), passed, failed, skipped)
+    }
+
+    func copyEnv() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString("source ~/cloud-emulators/env.sh", forType: .string)
+        message = "Copied terminal setup command"
+        messageIsError = false
+    }
+
+    func copyLogs() {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(logsText, forType: .string)
+        message = "Copied logs"
+        messageIsError = false
+    }
+
+    func openLogs(_ target: LogTarget) {
+        loadLogs(target, title: target.title, subtitle: "Last 250 lines")
+    }
+
+    private func loadLogs(_ target: LogTarget, title: String, subtitle: String) {
+        let token = UUID()
+        logsToken = token
+        logsTitle = title
+        logsSubtitle = subtitle
+        logsText = ""
+        logsLoading = true
+        showLogs = true
+        let env = self.env
+        DispatchQueue.global(qos: .userInitiated).async {
+            let text = AppModel.fetchLogs(target, env: env)
+            DispatchQueue.main.async {
+                guard self.logsToken == token else { return }
+                self.logsText = text
+                self.logsLoading = false
+            }
+        }
+    }
+
+    func showErrorLogs() {
+        guard let title = errorLogsTitle else { return }
+        logsToken = UUID()
+        logsTitle = title
+        logsSubtitle = "Error output"
+        logsText = errorLogsText
+        logsLoading = false
+        showLogs = true
+    }
+
+    func showProblem(_ p: Problem) {
+        if let target = p.target {
+            loadLogs(target, title: "\(p.title) - logs", subtitle: "Last 250 lines")
+        } else {
+            logsToken = UUID()
+            logsTitle = p.title
+            logsSubtitle = "Details"
+            logsText = p.staticText ?? p.detail
+            logsLoading = false
+            showLogs = true
+        }
+    }
+
+    nonisolated private static func diagnostic(step: CommandStep, result: CmdResult) -> String {
+        var lines: [String] = []
+        lines.append("$ \(step.exe) \(step.args.joined(separator: " "))")
+        lines.append(result.timedOut ? "Timed out after \(Int(step.timeout))s" : "Exit code: \(result.exit)")
+        let out = result.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        let err = result.err.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !out.isEmpty {
+            lines.append("")
+            lines.append("--- stdout ---")
+            lines.append(out)
+        }
+        if !err.isEmpty {
+            lines.append("")
+            lines.append("--- stderr ---")
+            lines.append(err)
+        }
+        if out.isEmpty && err.isEmpty { lines.append("(no output)") }
+        return lines.joined(separator: "\n")
+    }
+
+    nonisolated private static func combined(_ r: CmdResult) -> String {
+        [r.out, r.err]
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated private static func fetchLogs(_ target: LogTarget, env: [String: String]) -> String {
+        switch target {
+        case .localCloud:
+            let primary = Shell.run("localcloud", ["logs", "--tail", "250"], timeout: 20, env: env)
+            var text = combined(primary)
+            if !primary.ok || text.isEmpty {
+                let fallback = Shell.run("docker", ["logs", "--tail", "250", "localcloud"], timeout: 20, env: env)
+                let fallbackText = combined(fallback)
+                if !fallbackText.isEmpty { text = fallbackText }
+            }
+            if text.isEmpty { return primary.ok ? "No logs yet." : primary.message }
+            return text
+        case .localStack:
+            let r = Shell.run("docker", ["logs", "--tail", "250", "localstack"], timeout: 20, env: env)
+            let text = combined(r)
+            if text.isEmpty { return r.ok ? "No logs yet." : r.message }
+            return text
+        }
+    }
+}
+
+enum LogTarget {
+    case localCloud, localStack
+    var title: String {
+        switch self {
+        case .localCloud: return "LocalCloud logs (GCP)"
+        case .localStack: return "LocalStack logs (AWS)"
+        }
+    }
+}
+
+// MARK: - Shared views
+
+struct CardStyle: ViewModifier {
+    var minHeight: CGFloat = 0
+    var padding: CGFloat = 16
+    func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 3)
+    }
+}
+
+extension View {
+    func cardStyle(minHeight: CGFloat = 0, padding: CGFloat = 16) -> some View {
+        modifier(CardStyle(minHeight: minHeight, padding: padding))
+    }
+}
+
+struct StatusBadge: View {
+    let state: ComponentState
+    var overrideText: String? = nil
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(state.color).frame(width: 7, height: 7)
+            Text(overrideText ?? state.label)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(state.color)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(state.color.opacity(0.13)))
+        .fixedSize()
+    }
+}
+
+struct IconBadge: View {
+    let systemName: String
+    let color: Color
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(color.opacity(0.14))
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(color)
+        }
+        .frame(width: 36, height: 36)
+    }
+}
+
+struct ChipGrid: View {
+    let chips: [ServiceChip]
+    private let columns = [GridItem(.adaptive(minimum: 118), spacing: 6, alignment: .leading)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+            ForEach(chips) { chip in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(chip.open ? Color.green : Color.gray.opacity(0.4))
+                        .frame(width: 6, height: 6)
+                    Text(chip.name)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                    if !chip.sublabel.isEmpty {
+                        Spacer(minLength: 2)
+                        Text(chip.sublabel)
+                            .font(.system(size: 10, weight: .regular, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.045)))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.primary.opacity(0.05), lineWidth: 1))
+                .help(chip.open ? "\(chip.name) is listening on 127.0.0.1:\(chip.port)" : "\(chip.name) is not available (port \(chip.port))")
+            }
+        }
+    }
+}
+
+struct SectionHeader: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+            Text(subtitle)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.top, 2)
+    }
+}
+
+// MARK: - Content view
+
+struct ContentView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color.accentColor.opacity(0.10), Color.clear],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        header
+                        if model.busy || model.message != nil {
+                            banner
+                        }
+                        if !model.problems.isEmpty {
+                            problemsBanner
+                        }
+                        quickActions
+                        SectionHeader(title: "Dependencies", subtitle: "What the local clouds need to run")
+                        HStack(alignment: .top, spacing: 14) {
+                            ColimaCard()
+                            DockerCard()
+                        }
+                        SectionHeader(title: "Cloud runtimes", subtitle: "Start, stop, restart and inspect each cloud")
+                        HStack(alignment: .top, spacing: 14) {
+                            LocalCloudCard()
+                            LocalStackCard()
+                        }
+                        TerminalCard()
+                        footer
+                    }
+                    .padding(22)
+                }
+                .onChange(of: model.keyboardSelected) { _, newID in
+                    guard let newID else { return }
+                    DispatchQueue.main.async {
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            proxy.scrollTo(newID, anchor: .center)
+                        }
+                    }
+                }
+            }
+
+            if model.showKeyboardHelp {
+                Color.black.opacity(0.45)
+                    .ignoresSafeArea()
+                    .onTapGesture { model.showKeyboardHelp = false }
+                KeyboardHelpCard(onClose: { model.showKeyboardHelp = false })
+            }
+        }
+        .coordinateSpace(name: "cloudlab-main")
+        .onPreferenceChange(KeyboardFrameKey.self) { frames in
+            model.keyboardFrames = frames
+        }
+        .frame(minWidth: 920, minHeight: 760)
+        .sheet(isPresented: $model.showLogs) {
+            LogsSheet().environmentObject(model)
+        }
+        .sheet(isPresented: $model.showResources) {
+            ResourceAllocationSheet().environmentObject(model).environmentObject(model.resourceSheet)
+        }
+        .alert(resetAlertTitle, isPresented: resetAlertBinding) {
+            Button("Cancel", role: .cancel) { model.pendingReset = nil }
+                .keyboardShortcut(.cancelAction)
+            Button("Reset data", role: .destructive) { model.confirmPendingReset() }
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text(resetAlertMessage)
+        }
+    }
+
+    private var resetAlertBinding: Binding<Bool> {
+        Binding(get: { model.pendingReset != nil }, set: { if !$0 { model.pendingReset = nil } })
+    }
+
+    private var resetAlertTitle: String {
+        model.pendingReset == .localCloud ? "Reset LocalCloud project data?" : "Reset LocalStack data?"
+    }
+
+    private var resetAlertMessage: String {
+        model.pendingReset == .localCloud
+            ? "Replaces the local-gcp-project buckets, topics, tables, and databases with a fresh seeded project. The container and its Docker volume stay. This cannot be undone."
+            : "Removes the localstack container and deletes its localstack_data volume, including all buckets, tables, queues, and functions. Next Start creates a fresh LocalStack. This cannot be undone."
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.20, green: 0.46, blue: 0.98), Color(red: 0.33, green: 0.24, blue: 0.86)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "cloud.fill")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 52, height: 52)
+            .shadow(color: Color.accentColor.opacity(0.25), radius: 8, x: 0, y: 4)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Cloud Lab")
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                Text("Local GCP + AWS control room")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if model.refreshing {
+                ProgressView().controlSize(.small).help("Refreshing status")
+            }
+
+            HStack(spacing: 7) {
+                Circle().fill(model.overallColor).frame(width: 8, height: 8)
+                Text(model.overallText)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(model.overallColor)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(model.overallColor.opacity(0.13)))
+            .fixedSize()
+
+            Button {
+                model.refresh()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.borderless)
+            .background(Circle().fill(Color.primary.opacity(0.05)))
+            .disabled(model.refreshing || model.busy)
+            .help("Refresh status now")
+            .accessibilityLabel("Refresh status")
+            .keyboardTarget("refresh")
+
+            Menu {
+                Button {
+                    model.openResources()
+                } label: {
+                    Label("Resource allocation…", systemImage: "slider.horizontal.3")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 28, height: 28)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .focusEffectDisabled()
+            .fixedSize()
+            .background(Circle().fill(Color.primary.opacity(0.05)))
+            .help("More actions")
+            .accessibilityLabel("More actions")
+            .keyboardTarget("menu")
+        }
+    }
+
+    private var banner: some View {
+        HStack(spacing: 10) {
+            if model.busy {
+                ProgressView().controlSize(.small)
+                Text("\(model.busyLabel)…")
+                    .font(.system(size: 13, weight: .medium))
+            } else {
+                Image(systemName: model.messageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                    .foregroundStyle(model.messageIsError ? Color.orange : Color.green)
+                Text(model.message ?? "")
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(2)
+            }
+            Spacer()
+            if !model.busy && model.messageIsError, model.errorLogsTitle != nil {
+                Button {
+                    model.showErrorLogs()
+                } label: {
+                    Label("View error logs", systemImage: "doc.text")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .keyboardTarget("errorLogs")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill((model.busy ? Color.accentColor : (model.messageIsError ? Color.orange : Color.green)).opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder((model.busy ? Color.accentColor : (model.messageIsError ? Color.orange : Color.green)).opacity(0.25), lineWidth: 1)
+        )
+    }
+
+    private var problemsBanner: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(model.problems) { problem in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(problem.title)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(problem.detail)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button {
+                        model.showProblem(problem)
+                    } label: {
+                        Label(problem.target == nil ? "Details" : "View logs", systemImage: "doc.text")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .keyboardTarget("problem.\(problem.id)")
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.red.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.red.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private var quickActions: some View {
+        HStack(spacing: 10) {
+            Button {
+                model.startAll()
+            } label: {
+                Label("Start Everything", systemImage: "play.fill")
+                    .frame(minWidth: 132)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .disabled(model.busy || model.everythingRunning)
+            .help("Starts Colima (if needed), LocalStack and LocalCloud")
+            .keyboardTarget("startAll")
+
+            Button {
+                model.stopAll()
+            } label: {
+                Label("Stop Everything", systemImage: "stop.fill")
+                    .frame(minWidth: 124)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(model.busy || !model.anyActive)
+            .help("Stops LocalCloud, LocalStack and the Colima VM. Data is kept.")
+            .keyboardTarget("stopAll")
+
+            Button {
+                model.runHealthCheck()
+            } label: {
+                Label("Health check", systemImage: "checkmark.shield")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(model.busy)
+            .help("Run real requests against LocalStack and LocalCloud and show what passed")
+            .keyboardTarget("health")
+
+            Spacer()
+
+            VStack(alignment: .trailing, spacing: 1) {
+                Text("Auto-refresh every 2.5 s")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                if !model.versionsText.isEmpty {
+                    Text(model.versionsText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "keyboard")
+                Text("j/k move · h/l side · Enter activate · / search resources · ? shortcuts")
+                    .lineLimit(1)
+                Spacer()
+                if let label = model.keyboardSelectedLabel {
+                    Text("Selected: \(label)")
+                        .foregroundStyle(Color.accentColor)
+                        .lineLimit(1)
+                }
+            }
+            .font(.system(size: 11, weight: .medium))
+            HStack(spacing: 6) {
+                Image(systemName: "internaldrive")
+                Text("State persists in Docker volumes: localcloud-data · localstack_data")
+                Spacer()
+                Text("No cloud accounts or billing used")
+            }
+            .font(.system(size: 11))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
+        .padding(.bottom, 2)
+    }
+}
+
+// MARK: - Cards
+
+struct ColimaCard: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let c = model.colima
+        let state: ComponentState = c.installed ? (c.running ? .running : .stopped) : .notInstalled
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "desktopcomputer", color: Color(red: 0.39, green: 0.40, blue: 0.94))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Colima")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Docker VM on macOS")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusBadge(state: state)
+            }
+            Text(c.detail)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                if c.running {
+                    Button("Stop") { model.stopColima() }
+                        .buttonStyle(.bordered)
+                        .disabled(model.busy)
+                        .keyboardTarget("colima.toggle")
+                } else {
+                    Button("Start") { model.startColima() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.busy || !c.installed)
+                        .keyboardTarget("colima.toggle")
+                }
+                Text(c.running ? "Required by both cloud runtimes" : "Start this before either cloud")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .controlSize(.regular)
+        }
+        .cardStyle(minHeight: 138)
+    }
+}
+
+struct DockerCard: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let d = model.docker
+        let state: ComponentState = d.reachable ? .running : .blocked
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "shippingbox.fill", color: Color(red: 0.10, green: 0.56, blue: 0.86))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Docker Engine")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Container runtime")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusBadge(state: state, overrideText: d.reachable ? "Reachable" : "Offline")
+            }
+            Text(d.detail)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                Text(d.reachable ? "Managed by Colima. LocalCloud and LocalStack use it." : "Waiting for the Colima VM to start.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+        }
+        .cardStyle(minHeight: 138)
+    }
+}
+
+struct LocalCloudCard: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let g = model.gcp
+        let active = model.gcpActive
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "cloud.fill", color: Color(red: 0.16, green: 0.45, blue: 0.96))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("GCP · LocalCloud")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Google Cloud runtime")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusBadge(state: g.state)
+            }
+
+            Text(g.detail)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ChipGrid(chips: g.chips)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 8) {
+                if active {
+                    Button("Stop") { model.stopGCP() }
+                        .buttonStyle(.bordered)
+                        .keyboardTarget("gcp.stop")
+                    Button("Restart") { model.restartGCP() }
+                        .buttonStyle(.bordered)
+                        .keyboardTarget("gcp.restart")
+                    Button {
+                        model.openConsole()
+                    } label: {
+                        Label("Console", systemImage: "macwindow")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!g.gatewayUp)
+                    .help("Open the LocalCloud web console at http://127.0.0.1:5380")
+                    .keyboardTarget("gcp.console")
+                } else {
+                    Button {
+                        model.startGCP()
+                    } label: {
+                        Label("Start", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy || !g.installed)
+                    .help("Starts Colima first if needed, then LocalCloud on :5380")
+                    .keyboardTarget("gcp.start")
+                }
+                Spacer()
+                Button {
+                    model.openLogs(.localCloud)
+                } label: {
+                    Label("Logs", systemImage: "doc.text")
+                }
+                .buttonStyle(.bordered)
+                .keyboardTarget("gcp.logs")
+                Button(role: .destructive) {
+                    model.pendingReset = .localCloud
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.busy || !g.installed || !model.docker.reachable)
+                .help("Reset LocalCloud project data…")
+                .keyboardTarget("gcp.reset")
+            }
+            .disabled(model.busy)
+        }
+        .cardStyle(minHeight: 300)
+    }
+}
+
+struct LocalStackCard: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let a = model.aws
+        let active = model.awsActive
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "server.rack", color: Color(red: 0.93, green: 0.56, blue: 0.12))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("AWS · LocalStack")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Local AWS API")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                StatusBadge(state: a.state)
+            }
+
+            Text(a.detail)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ChipGrid(chips: a.chips)
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 8) {
+                if active {
+                    Button("Stop") { model.stopAWS() }
+                        .buttonStyle(.bordered)
+                        .keyboardTarget("aws.stop")
+                    Button("Restart") { model.restartAWS() }
+                        .buttonStyle(.bordered)
+                        .keyboardTarget("aws.restart")
+                } else {
+                    Button {
+                        model.startAWS()
+                    } label: {
+                        Label("Start", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy)
+                    .help("Starts Colima first if needed, then LocalStack on :4566")
+                    .keyboardTarget("aws.start")
+                }
+                Spacer()
+                Button {
+                    model.openLogs(.localStack)
+                } label: {
+                    Label("Logs", systemImage: "doc.text")
+                }
+                .buttonStyle(.bordered)
+                .keyboardTarget("aws.logs")
+                Button(role: .destructive) {
+                    model.pendingReset = .localStack
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.busy || !a.containerExists || !model.docker.reachable)
+                .help("Reset LocalStack data…")
+                .keyboardTarget("aws.reset")
+            }
+            .disabled(model.busy)
+        }
+        .cardStyle(minHeight: 300)
+    }
+}
+
+struct TerminalCard: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            IconBadge(systemName: "terminal.fill", color: .accentColor)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Use in your terminal")
+                    .font(.system(size: 13, weight: .semibold))
+                Text("source ~/cloud-emulators/env.sh")
+                    .font(.system(size: 13, design: .monospaced))
+                    .textSelection(.enabled)
+                Text("Or open a new Terminal with the emulator environment already loaded.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                model.openTerminal()
+            } label: {
+                Label("New terminal", systemImage: "terminal")
+            }
+            .buttonStyle(.borderedProminent)
+            .help("Opens Terminal with the AWS + GCP emulator environment loaded")
+            .keyboardTarget("terminal.new")
+            Button {
+                model.copyEnv()
+            } label: {
+                Label("Copy command", systemImage: "doc.on.doc")
+            }
+            .buttonStyle(.bordered)
+            .keyboardTarget("terminal.copy")
+        }
+        .cardStyle(padding: 14)
+    }
+}
+
+// MARK: - Logs sheet
+
+struct LogsSheet: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "doc.text.fill", color: .accentColor)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.logsTitle)
+                        .font(.system(size: 16, weight: .semibold))
+                    Text(model.logsSubtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    model.copyLogs()
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.bordered)
+                .disabled(model.logsLoading || model.logsText.isEmpty)
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .help("Copy logs (⇧⌘C)")
+                Button("Close") {
+                    model.showLogs = false
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(16)
+
+            Divider()
+
+            ZStack(alignment: .topLeading) {
+                Color(nsColor: .textBackgroundColor)
+                if model.logsLoading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Loading logs…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(model.logsText.isEmpty ? "No logs." : model.logsText)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Color.clear.frame(height: 1).id("bottom")
+                            }
+                        }
+                        .onAppear {
+                            DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                        }
+                        .onChange(of: model.logsText) { _, _ in
+                            DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                        }
+                    }
+                }
+            }
+        }
+        .frame(minWidth: 760, idealWidth: 820, minHeight: 480, idealHeight: 560)
+    }
+}
+
+// MARK: - Menu bar
+
+struct MenuBarContent: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(model.overallText)
+        if !model.versionsText.isEmpty {
+            Text(model.versionsText)
+        }
+        Divider()
+        Button("Open Cloud Lab") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        Button("Open LocalCloud Console") {
+            model.openConsole()
+        }
+        .disabled(!model.gcp.gatewayUp)
+        Button("Resource allocation…") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                model.openResources()
+            }
+        }
+        Divider()
+        Button("Start Everything") {
+            model.startAll()
+        }
+        .disabled(model.busy || model.everythingRunning)
+        Button("Stop Everything") {
+            model.stopAll()
+        }
+        .disabled(model.busy || !model.anyActive)
+        if model.busy {
+            Text("\(model.busyLabel)…")
+        }
+        Divider()
+        Button("Quit Cloud Lab") {
+            NSApp.terminate(nil)
+        }
+    }
+}
+
+// MARK: - App entry
+
+@main
+struct CloudLabApp: App {
+    @StateObject private var model = AppModel()
+
+    init() {
+        if CommandLine.arguments.contains("--selftest") {
+            let snap = Probe.collect()
+            print(Probe.describe(snap))
+            let ok = problemScanSelfTest()
+            print("problem scan: \(ok ? "ok" : "FAILED")")
+            let resourcesOK = resourcePlanSelfTest()
+            print("resource plan: \(resourcesOK ? "ok" : "FAILED")")
+            let navOK = keyboardNavigationSelfTest()
+            print("keyboard navigation: \(navOK ? "ok" : "FAILED")")
+            let sheetKeysOK = resourceSheetKeyboardSelfTest()
+            print("resource sheet keys: \(sheetKeysOK ? "ok" : "FAILED")")
+            exit(ok && resourcesOK && navOK && sheetKeysOK ? 0 : 1)
+        }
+    }
+
+    var body: some Scene {
+        Window("Cloud Lab", id: "main") {
+            ContentView()
+                .environmentObject(model)
+        }
+        .defaultSize(width: 980, height: 820)
+        .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) {
+                Button("Resource Allocation…") { model.openResources() }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+            CommandMenu("Navigate") {
+                Button("Find a Service…") { model.openResources(search: true) }
+                    .keyboardShortcut("f", modifiers: .command)
+                Button("Keyboard Shortcuts") { model.showKeyboardHelp.toggle() }
+                    .keyboardShortcut("/", modifiers: [.command, .shift])
+                Divider()
+                Button("Health Check") { model.runHealthCheck() }
+                    .keyboardShortcut("h", modifiers: [.command, .shift])
+            }
+        }
+        MenuBarExtra {
+            MenuBarContent()
+                .environmentObject(model)
+        } label: {
+            Image(systemName: model.everythingRunning ? "cloud.fill" : "cloud")
+                .accessibilityLabel("Cloud Lab")
+        }
+        .menuBarExtraStyle(.menu)
+    }
+}
