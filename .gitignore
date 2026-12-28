@@ -11,3 +11,6 @@ terminal.command
 *.bak
 *.tmp
 *.log
+# Python SDK smoke-test virtualenv and caches
+.venv-sdk/
+__pycache__/

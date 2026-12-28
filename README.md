@@ -25,6 +25,7 @@ Vim-style keyboard navigation, and upgrade/reinstall/version management for each
 - [Requirements and dependencies](#requirements-and-dependencies)
 - [Installation](#installation)
 - [Quick start](#quick-start)
+- [Python SDKs and drop-in compatibility](#python-sdks-and-drop-in-compatibility)
 - [Using Cloud Lab](#using-cloud-lab)
   - [Main window](#main-window)
   - [Resource allocation (secondary)](#resource-allocation-secondary)
@@ -141,6 +142,84 @@ source ~/cloud-emulators/env.sh
 
 `env.sh` points AWS at LocalStack with dummy credentials (`AWS_PROFILE=localstack`) and runs `eval "$(localcloud env)"`
 so Google SDKs/CLIs target LocalCloud. Open a new terminal (or `unset` the variables) to go back to normal.
+
+## Python SDKs and drop-in compatibility
+
+After `source ~/cloud-emulators/env.sh`, most Python SDKs work unchanged against the local emulators.
+A few LocalCloud services need one explicit client option because their libraries do not read a custom emulator variable.
+Install the SDKs in a virtualenv and run the included smoke test:
+
+```bash
+source ~/cloud-emulators/env.sh
+python3 -m venv .venv-sdk && source .venv-sdk/bin/activate
+pip install -r requirements-sdk.txt
+python sdk-smoke-test.py          # or --gcp-only / --aws-only / --skip-lambda
+```
+
+The smoke test runs real client calls and cleans up everything it creates. It currently passes all 22 checks
+against LocalCloud 0.1.17 and LocalStack 4.14.0 (tested with `boto3` 1.45.8, `redis` 8.2.1, and current pip
+releases of the `google-cloud-*` packages).
+
+| Service | Package | Setup after `source env.sh` |
+| --- | --- | --- |
+| GCP Cloud Storage | `google-cloud-storage` | None - `storage.Client(project=...)` works as on GCP. |
+| GCP Pub/Sub | `google-cloud-pubsub` | None - `PublisherClient()` / `SubscriberClient()`. |
+| GCP Firestore | `google-cloud-firestore` | None - `firestore.Client(project=...)`. |
+| GCP Spanner | `google-cloud-spanner` | None - `spanner.Client(project=...)`; use the `emulator-config` instance configuration. |
+| GCP Bigtable | `google-cloud-bigtable` | None - `bigtable.Client(project=..., admin=True)`. |
+| GCP BigQuery | `google-cloud-bigquery` | Pass `AnonymousCredentials()` and `client_options={"api_endpoint": os.environ["BIGQUERY_EMULATOR_HOST"]}`. |
+| GCP Secret Manager, KMS, Cloud Tasks, Cloud Scheduler | corresponding `google-cloud-*` packages | Use `transport="rest"`, `credentials=AnonymousCredentials()`, and `client_options={"api_endpoint": os.environ["LOCALCLOUD_GATEWAY"]}`. The default gRPC transport tries TLS against LocalCloud's plaintext gateway and fails. |
+| GCP Memorystore | `redis` | None - connect to `REDIS_HOST` (`host:port`). |
+| AWS (LocalStack services) | `boto3` | None - `boto3.client(...)` picks up `AWS_ENDPOINT_URL` and the dummy credentials. |
+
+The two non-drop-in patterns look like this:
+
+```python
+import os
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import bigquery
+
+bq = bigquery.Client(
+    project=os.environ["GOOGLE_CLOUD_PROJECT"],
+    credentials=AnonymousCredentials(),
+    client_options={"api_endpoint": os.environ["BIGQUERY_EMULATOR_HOST"]},
+)
+print(list(bq.query("SELECT 1").result()))
+```
+
+```python
+import os
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import secretmanager
+
+sm = secretmanager.SecretManagerServiceClient(
+    credentials=AnonymousCredentials(),
+    transport="rest",
+    client_options={"api_endpoint": os.environ["LOCALCLOUD_GATEWAY"]},
+)
+parent = f"projects/{os.environ['GOOGLE_CLOUD_PROJECT']}"
+print(list(sm.list_secrets(request={"parent": parent})))
+```
+
+AWS needs no code changes beyond sourcing `env.sh`:
+
+```python
+import boto3
+
+s3 = boto3.client("s3")  # uses AWS_ENDPOINT_URL=http://127.0.0.1:4566
+print(s3.list_buckets()["Buckets"])
+```
+
+What `sdk-smoke-test.py` verifies:
+
+- **GCP** - Storage bucket/upload/download/list; BigQuery query; Pub/Sub topic + subscription, publish/pull/ack; Firestore set/get/query; Spanner instance + database + DDL + insert + query; Bigtable instance/table/write/read; Secret Manager create/version/access/delete; KMS list key rings; Cloud Tasks create/list/delete queue; Cloud Scheduler list jobs; Memorystore Redis ping/set/get.
+- **AWS** - STS, S3, DynamoDB, SQS, SNS, Secrets Manager, SSM Parameter Store, EC2 (`DescribeRegions`), EventBridge, CloudFormation, and Lambda (zip function create + warm-up + invoke; the first invoke can take 15-60 seconds).
+
+### What is not a full drop-in replacement
+
+- **GCP gaps** - Compute Engine and Vertex AI are not emulated by LocalCloud (they expose stub routes for SDK/Terraform wiring only). Cloud Run (Docker-backed) and GKE (metadata-only on the `lite` image) are opt-in via `localcloud start --services cloudrun,gke`; they are not part of the default 23-service Cloud Lab config or its Resource allocation catalog. The `lite` image also omits BigQuery ML, JavaScript UDFs, Cloud SQL `EXTERNAL_QUERY`, and real GKE clusters. Real IAM enforcement, VPC/networking, quotas, regions, billing, and the Google Cloud Console are not replicated, and `gcloud`/`bq` coverage is partial; see LocalCloud's [compatibility page](https://local.cloud/compatibility/) for per-service boundaries.
+- **AWS gaps** - LocalStack Community 4.14.0 covers 35 services. Common learning services such as RDS, ECS/EKS, ECR, CloudFront, Cognito, Athena, Glue, Bedrock, and SageMaker are not included. EC2 and CloudFormation emulate APIs rather than provisioning real AWS infrastructure, IAM permissions are permissive, there is no AWS web console, and S3 buckets did not survive container restarts in our LocalStack 4.14.0 testing (DynamoDB state did).
+- **Bottom line** - The 23 LocalCloud services and 35 LocalStack services are usable for studying and practicing their APIs, SDKs, data flows, and local integration code. They are not a substitute for real GCP/AWS when you need the missing services, true infrastructure semantics, IAM enforcement, networking, or production behavior.
 
 ## Using Cloud Lab
 
@@ -271,6 +350,9 @@ source ~/cloud-emulators/env.sh
 
 # App self-tests (probe, problem scan, resources, keyboard, runtime management)
 ./app/CloudLab.app/Contents/MacOS/CloudLab --selftest
+
+# Python SDK smoke test (see Python SDKs and drop-in compatibility)
+python sdk-smoke-test.py
 ```
 
 ## Local endpoints and ports
@@ -306,6 +388,8 @@ source ~/cloud-emulators/env.sh
 ├── env.sh                       # shell environment for AWS + GCP CLIs
 ├── localstack-run.py            # LocalStack container lifecycle
 ├── localcloud-manage.rb         # LocalCloud upgrade / reinstall / pin
+├── sdk-smoke-test.py            # real Python SDK checks for GCP + AWS
+├── requirements-sdk.txt         # optional Python SDK packages for the smoke test
 └── (generated, gitignored) resources.json, runtimes.json,
     localcloud-catalog.json, terminal.command
 ```
@@ -365,9 +449,10 @@ Cloud Lab is a single SwiftUI + AppKit application (`app/CloudLabApp.swift` plus
 ## Limitations
 
 - LocalCloud is proprietary preview software, free for individual developers and open-source projects (see <https://local.cloud/licensing/>); it is for development/testing, not production.
-- Compute Engine and Vertex AI are not emulated by LocalCloud. GKE/Cloud Run/Compute Engine are disabled in the example config.
+- Compute Engine and Vertex AI are not emulated by LocalCloud (stub routes for SDK/Terraform wiring only). Cloud Run (Docker-backed) and GKE (metadata-only on the `lite` image) are opt-in via `localcloud start --services cloudrun,gke`; they are not in the default 23-service Cloud Lab config or its Resource allocation catalog.
 - LocalCloud's `lite` image excludes BigQuery ML, JavaScript UDFs, Cloud SQL `EXTERNAL_QUERY`, and real GKE clusters; use `localcloud start --full` (or pin a full-version tag in Cloud Lab) if you need those.
-- The `bq` CLI and `gcloud firestore` admin commands do not work against LocalCloud; use REST/SDKs/curl. BigQuery clients need the emulator endpoint plus anonymous credentials (see <https://local.cloud/docs/sdk-examples/>).
+- The `bq` CLI and `gcloud firestore` admin commands do not work against LocalCloud; use REST/SDKs/curl. BigQuery clients need the emulator endpoint plus anonymous credentials (see [Python SDKs and drop-in compatibility](#python-sdks-and-drop-in-compatibility) and <https://local.cloud/docs/sdk-examples/>).
+- Python SDK support is verified for core services by `sdk-smoke-test.py`; BigQuery and the REST facades (Secret Manager, KMS, Cloud Tasks, Cloud Scheduler) need explicit client options, and many GCP/AWS services (including Compute Engine, Vertex AI, RDS, ECS/EKS, CloudFront, Cognito, and Bedrock) are not emulated locally.
 - LocalStack is pinned to `4.14.0` because newer images may require a LocalStack account/auth token. Community 4.14.0 works without any account; some Pro services are unavailable.
 - LocalStack S3 state did not persist across container recreation in LocalStack Community 4.14.0 in local testing.
 - Per-service RAM values are budgets. Only BigQuery, Memorystore and Cloud SQL expose native per-service caps; other services share their cloud's container memory cap.
