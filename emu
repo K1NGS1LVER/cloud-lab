@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Start/stop/status for LocalCloud (GCP) + LocalStack (AWS).
+set -u
+
+ROOT="$HOME/cloud-emulators"
+export PATH="$HOME/.local/bin:$PATH"
+
+ensure_docker() {
+  if docker info >/dev/null 2>&1; then return 0; fi
+  echo "Docker daemon not running; starting colima (with Rosetta for LocalCloud)..."
+  colima start --vz-rosetta --cpu 4 --memory 8 --disk 60 >/dev/null 2>&1
+}
+
+ensure_localstack() {
+  if /usr/bin/python3 "$ROOT/localstack-run.py" ensure; then
+    return 0
+  fi
+  echo "  LocalStack did not become ready; see: docker logs localstack"
+  return 1
+}
+
+cmd_start() {
+  ensure_docker || { echo "Could not start Docker (colima)."; exit 1; }
+  echo "AWS (LocalStack):"
+  if ensure_localstack; then
+    echo "  localstack: running on http://127.0.0.1:4566"
+  fi
+  echo "GCP (LocalCloud):"
+  localcloud start --local-only --tail 0
+  echo
+  echo "Now run: source $ROOT/env.sh"
+}
+
+cmd_stop() {
+  echo "Stopping GCP (LocalCloud)..."
+  localcloud stop 2>&1 | tail -2
+  if docker info >/dev/null 2>&1; then
+    echo "Stopping AWS (LocalStack)..."
+    docker stop localstack >/dev/null 2>&1 && echo "  localstack: stopped"
+  fi
+}
+
+cmd_status() {
+  echo "AWS (LocalStack):"
+  if curl -fsS --max-time 2 http://127.0.0.1:4566/_localstack/health >/dev/null 2>&1; then
+    echo "  running http://127.0.0.1:4566"
+  else
+    echo "  stopped"
+  fi
+  echo "GCP (LocalCloud):"
+  localcloud status 2>&1 | grep -E '^(Config|Data volume|URL|Services|\[OK\]|\[!!\])' || true
+}
+
+case "${1:-}" in
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  *) echo "Usage: $0 {start|stop|status}" >&2; exit 2 ;;
+esac

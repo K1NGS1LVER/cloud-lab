@@ -1,0 +1,13 @@
+.DS_Store
+# Build artifacts
+app/CloudLab
+app/CloudLab.app/
+app/AppIcon.iconset/
+# Local user state / generated files
+resources.json
+runtimes.json
+localcloud-catalog.json
+terminal.command
+*.bak
+*.tmp
+*.log
