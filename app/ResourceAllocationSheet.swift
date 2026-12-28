@@ -330,18 +330,22 @@ struct ResourceAllocationSheet: View {
             footer
         }
         .frame(minWidth: 860, idealWidth: 920, minHeight: 600, idealHeight: 660)
+        .foregroundStyle(Palette.text)
+        .tint(Palette.textSecondary)
+        .background(Palette.windowBackground)
+        .preferredColorScheme(.dark)
         .onAppear { state.loadIfNeeded() }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            IconBadge(systemName: "slider.horizontal.3", color: Palette.accent)
+            IconBadge(systemName: "slider.horizontal.3", color: Palette.textSecondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Resource allocation")
                     .font(.system(size: 16, weight: .semibold))
                 Text("Per-service RAM budgets for the GCP and AWS runtimes. Floci uses the totals for its containers and disables matching services; LocalCloud/LocalStack also use per-service switches and native caps. Applied values restart running clouds; data is kept.")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
             }
             Spacer()
             Button("Close") { dismiss() }
@@ -369,14 +373,14 @@ struct ResourceAllocationSheet: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Allocated")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
                 Text("\(formatMiB(total)) of \(formatMiB(budget.capMiB))")
                     .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(overBudget ? Palette.alert : Color.primary)
+                    .foregroundStyle(overBudget ? Palette.alert : Palette.text)
                 Spacer()
                 Text("GCP \(formatMiB(gcpTotal))  ·  AWS \(formatMiB(awsTotal))")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
                 Text(String(format: "%.1f%% of host RAM", budget.percentOfHost(total)))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(barColor)
@@ -384,7 +388,7 @@ struct ResourceAllocationSheet: View {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.08))
+                        .fill(Palette.text.opacity(0.08))
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .fill(barColor)
                         .frame(width: max(0, min(1, Double(total) / Double(max(1, budget.capMiB)))) * geo.size.width)
@@ -393,7 +397,7 @@ struct ResourceAllocationSheet: View {
             .frame(height: 8)
             Text(budgetExplanation)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             presetRow
                 .padding(.top, 2)
@@ -418,7 +422,7 @@ struct ResourceAllocationSheet: View {
         HStack(spacing: 8) {
             Text("Preset")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
             HStack(spacing: 4) {
                 ForEach(ResourceMode.allCases) { mode in
                     Button {
@@ -426,12 +430,12 @@ struct ResourceAllocationSheet: View {
                     } label: {
                         Text(mode.label)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(activeMode == mode ? Palette.accent : Color.primary)
+                            .foregroundStyle(activeMode == mode ? Palette.accent : Palette.text)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(activeMode == mode ? Palette.accent.opacity(0.16) : Color.primary.opacity(0.05))
+                                    .fill(activeMode == mode ? Palette.accent.opacity(0.16) : Palette.text.opacity(0.05))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -446,15 +450,15 @@ struct ResourceAllocationSheet: View {
             if activeMode == nil {
                 Text("Custom")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                    .background(Capsule().fill(Palette.text.opacity(0.06)))
             }
             Spacer(minLength: 8)
             Text(modeHint)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
         }
@@ -465,16 +469,16 @@ struct ResourceAllocationSheet: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(state.searchActive ? Palette.accent : Color.secondary)
+                    .foregroundStyle(state.searchActive ? Palette.accent : Palette.textSecondary)
                 HStack(spacing: 1) {
                     if state.query.isEmpty && !state.searchActive {
                         Text("Search services (press / to type)")
                             .font(.system(size: 12.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.textSecondary)
                     } else {
                         Text(state.query)
                             .font(.system(size: 12.5))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Palette.text)
                         if state.searchActive {
                             Text("▏")
                                 .font(.system(size: 12.5, weight: .semibold))
@@ -489,7 +493,7 @@ struct ResourceAllocationSheet: View {
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.textSecondary)
                     }
                     .buttonStyle(.plain)
                     .help("Clear search")
@@ -498,10 +502,10 @@ struct ResourceAllocationSheet: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.text.opacity(0.06)))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(state.searchActive ? Palette.accent : Color.primary.opacity(0.08), lineWidth: state.searchActive ? 1.5 : 1)
+                    .strokeBorder(state.searchActive ? Palette.accent : Palette.text.opacity(0.08), lineWidth: state.searchActive ? 1.5 : 1)
             )
             .frame(maxWidth: 360)
             .contentShape(Rectangle())
@@ -520,7 +524,7 @@ struct ResourceAllocationSheet: View {
 
             Text("\(visibleSpecs.count) of \(ResourceCatalog.specs.count) services")
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
         }
     }
 
@@ -532,12 +536,12 @@ struct ResourceAllocationSheet: View {
                         VStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
                                 .font(.system(size: 22))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Palette.textSecondary)
                             Text("No services match “\(state.query)”")
                                 .font(.system(size: 13, weight: .semibold))
                             Text("Try a name like BigQuery, Lambda or S3, or clear the search.")
                                 .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Palette.textSecondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 40)
@@ -571,11 +575,11 @@ struct ResourceAllocationSheet: View {
                     .font(.system(size: 12, weight: .bold))
                 Text("\(state.draft.enabledCount(for: cloud)) of \(ResourceCatalog.specs.filter { $0.cloud == cloud }.count) enabled · \(formatMiB(state.draft.totalMiB(for: cloud)))")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
                 Spacer()
                 Text("\(cloud.runtimeName) container limit \(formatMiB(state.draft.totalMiB(for: cloud)))")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Palette.textTertiary)
             }
             .padding(.top, 4)
             ForEach(specs) { spec in
@@ -616,32 +620,36 @@ struct ResourceAllocationSheet: View {
             }
         }
         .font(.system(size: 10, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Palette.textSecondary)
         .padding(.horizontal, 20)
         .padding(.vertical, 7)
-        .background(Color.primary.opacity(0.03))
+        .background(Palette.text.opacity(0.03))
     }
 
     private var footer: some View {
         HStack(alignment: .center, spacing: 10) {
             Text("Per-service values set the native limits where marked and the cloud container cap. Disabling a service removes it from that cloud's enabled set.")
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 10)
             Button("Reset to defaults") {
                 state.resetAllToDefaults()
             }
             .buttonStyle(.bordered)
+            .tint(Palette.textSecondary)
             .help("Set every service back to its recommended default (not applied until you click Apply & Restart)")
             Button("Cancel") { dismiss() }
                 .buttonStyle(.bordered)
+                .tint(Palette.textSecondary)
             Button {
                 applyPlan()
             } label: {
                 Label("Apply & Restart", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Palette.onAccent)
             }
             .buttonStyle(.borderedProminent)
+            .tint(Palette.accentFill)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(validationIssue != nil || model.busy)
             .help("Saves the allocation and restarts the active GCP and AWS runtimes if they are running. Data is preserved. Shortcut: ⌘↩")
@@ -665,7 +673,7 @@ struct ResourceAllocationSheet: View {
     }
 
     private func tint(_ cloud: CloudKind) -> Color {
-        Palette.accent
+        Palette.cloud(cloud)
     }
 }
 
@@ -696,7 +704,7 @@ private struct ResourceRowView: View {
                         .lineLimit(1)
                     Text(spec.serviceID)
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Palette.textTertiary)
                     if spec.nativeNote != nil {
                         Text("native")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -710,12 +718,12 @@ private struct ResourceRowView: View {
                 if let note = spec.nativeNote {
                     Text(note)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                         .lineLimit(1)
                 } else {
                     Text(enabled ? "Shares the \(spec.cloud.runtimeName) container limit" : "Off · not counted toward the budget")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Palette.textTertiary)
                         .lineLimit(1)
                 }
             }
@@ -740,12 +748,12 @@ private struct ResourceRowView: View {
                     Text("Min \(spec.minMiB) MB")
                     Spacer(minLength: 6)
                     Text("Default \(spec.defaultMiB) MB")
-                        .foregroundStyle(Palette.accent.opacity(0.95))
+                        .foregroundStyle(cloudTint)
                     Spacer(minLength: 6)
                     Text("Max \(spec.maxMiB) MB")
                 }
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
             }
 
             VStack(alignment: .trailing, spacing: 1) {
@@ -753,7 +761,7 @@ private struct ResourceRowView: View {
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                 Text(enabled ? "allocated" : "off")
                     .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
             }
             .frame(width: 82, alignment: .trailing)
 
@@ -771,13 +779,14 @@ private struct ResourceRowView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(selected ? Palette.accent.opacity(0.11) : Color(nsColor: .controlBackgroundColor).opacity(enabled ? 1 : 0.5))
+                .fill(selected ? Palette.accent.opacity(0.11) : Palette.card.opacity(enabled ? 1 : 0.5))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(selected ? Palette.accent : Color.primary.opacity(enabled ? 0.08 : 0.04), lineWidth: selected ? 2.5 : 1)
+                .strokeBorder(selected ? Palette.accent : Palette.text.opacity(enabled ? 0.08 : 0.04), lineWidth: selected ? 2.5 : 1)
         )
         .opacity(enabled || selected ? 1 : 0.68)
+        .tint(cloudTint)
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
     }

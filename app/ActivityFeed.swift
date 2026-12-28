@@ -1076,18 +1076,19 @@ struct RecentActivityCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                IconBadge(systemName: "bolt.fill", color: Palette.accent, size: 36)
+                IconBadge(systemName: "bolt.fill", color: Palette.textSecondary, size: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Recent activity")
                         .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Palette.text)
                     Text("Latest API requests observed on each runtime")
                         .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                 }
                 Spacer()
                 Text(model.activities.isEmpty ? "Waiting for requests" : "\(model.activities.count) observed")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
             }
 
             HStack(alignment: .top, spacing: 16) {
@@ -1105,7 +1106,7 @@ struct ActivityColumn: View {
     let providerName: String
     let events: [ActivityEvent]
 
-    private var accent: Color { Palette.accent }
+    private var accent: Color { Palette.cloud(cloud) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1113,12 +1114,12 @@ struct ActivityColumn: View {
                 Circle().fill(accent).frame(width: 7, height: 7)
                 Text("\(cloud.label) · \(providerName)")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
             }
             if events.isEmpty {
                 Text("No requests yet. Run an SDK or CLI call and it will show up here.")
                     .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 2)
             } else {
@@ -1159,7 +1160,7 @@ struct ActivityRow: View {
             Spacer(minLength: 4)
             Text(event.relativeTime())
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .monospacedDigit()
                 .fixedSize()
         }

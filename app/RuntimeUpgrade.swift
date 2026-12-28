@@ -360,22 +360,26 @@ struct RuntimeManagementSheet: View {
                     .lineLimit(1)
             }
             .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.textSecondary)
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
         }
         .frame(width: 620, height: 520)
+        .foregroundStyle(Palette.text)
+        .tint(Palette.textSecondary)
+        .background(Palette.windowBackground)
+        .preferredColorScheme(.dark)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            IconBadge(systemName: "wrench.and.screwdriver.fill", color: Palette.accent)
+            IconBadge(systemName: "wrench.and.screwdriver.fill", color: Palette.cloud(cloud))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Manage \(runtimeName)")
                     .font(.system(size: 16, weight: .semibold))
                 Text("Upgrade, reinstall, or pin a version of the \(runtimeName) runtime image.")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
             }
             Spacer()
             Button {
@@ -385,11 +389,13 @@ struct RuntimeManagementSheet: View {
                 Label(model.runtimeSwitchLabel(for: cloud), systemImage: "arrow.left.arrow.right")
             }
             .buttonStyle(.bordered)
+            .tint(Palette.textSecondary)
             .disabled(model.busy)
             .focusEffectDisabled()
             .help("Stop this runtime and start the other provider for this cloud")
             Button("Close") { trigger("close") }
                 .buttonStyle(.bordered)
+                .tint(Palette.textSecondary)
                 .focusEffectDisabled()
                 .vimFocusRing(state.selectedControl == "close")
         }
@@ -422,15 +428,15 @@ struct RuntimeManagementSheet: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.text.opacity(0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.text.opacity(0.07), lineWidth: 1))
     }
 
     private func infoRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(label)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .frame(width: 72, alignment: .leading)
             Text(value)
                 .font(.system(size: 11.5, design: .monospaced))
@@ -442,7 +448,7 @@ struct RuntimeManagementSheet: View {
     private func note(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 10.5))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 2)
     }
@@ -455,7 +461,7 @@ struct RuntimeManagementSheet: View {
                         .font(.system(size: 12, weight: .semibold))
                     Text(state.latestTag.map { "Latest on Docker Hub: \($0)" } ?? "Check Docker Hub for the newest image tag.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                 }
                 Spacer()
                 Button {
@@ -478,7 +484,7 @@ struct RuntimeManagementSheet: View {
             if let message = state.checkMessage {
                 Label(message, systemImage: state.checkFailed ? "exclamationmark.triangle.fill" : "info.circle.fill")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(state.checkFailed ? Palette.alert : Color.secondary)
+                    .foregroundStyle(state.checkFailed ? Palette.alert : Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -506,11 +512,11 @@ struct RuntimeManagementSheet: View {
                     if state.versionInput.isEmpty && !state.editingVersion {
                         Text("Tag or image reference")
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.textSecondary)
                     } else {
                         Text(state.versionInput)
                             .font(.system(size: 12, design: .monospaced))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(Palette.text)
                         if state.editingVersion {
                             Text("▏")
                                 .font(.system(size: 12, weight: .semibold))
@@ -522,10 +528,10 @@ struct RuntimeManagementSheet: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.text.opacity(0.06)))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(state.selectedControl == "version" ? Palette.accent : Color.primary.opacity(0.12), lineWidth: state.selectedControl == "version" ? 2 : 1)
+                        .strokeBorder(state.selectedControl == "version" ? Palette.accent : Palette.text.opacity(0.12), lineWidth: state.selectedControl == "version" ? 2 : 1)
                 )
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -543,7 +549,7 @@ struct RuntimeManagementSheet: View {
             }
             Text(examples)
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -554,8 +560,10 @@ struct RuntimeManagementSheet: View {
                 trigger("upgrade")
             } label: {
                 Label("Upgrade to latest", systemImage: "arrow.up.circle.fill")
+                    .foregroundStyle(Palette.onAccent)
             }
             .buttonStyle(.borderedProminent)
+            .tint(Palette.accentFill)
             .disabled(model.busy)
             .keyboardShortcut("u", modifiers: .command)
             .help("Updates the CLI (LocalCloud) and moves the runtime to the newest image, rolling back if it fails. Shortcut: ⌘U")
@@ -628,6 +636,7 @@ struct RuntimeManageMenu: View {
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.textSecondary)
                 .frame(width: 24, height: 24)
         }
         .menuStyle(.borderlessButton)
@@ -678,7 +687,7 @@ struct RuntimeProviderMenu: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .bold))
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Palette.textSecondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(Capsule().fill(Palette.mutedFill))

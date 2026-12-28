@@ -1,11 +1,149 @@
 import SwiftUI
+import Foundation
+
+extension Color {
+    init(hex: String) {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var value: UInt64 = 0
+        Scanner(string: cleaned).scanHexInt64(&value)
+        let red, green, blue, alpha: UInt64
+        switch cleaned.count {
+        case 8:
+            red = (value >> 24) & 0xFF
+            green = (value >> 16) & 0xFF
+            blue = (value >> 8) & 0xFF
+            alpha = value & 0xFF
+        default:
+            red = (value >> 16) & 0xFF
+            green = (value >> 8) & 0xFF
+            blue = value & 0xFF
+            alpha = 255
+        }
+        self.init(
+            .sRGB,
+            red: Double(red) / 255.0,
+            green: Double(green) / 255.0,
+            blue: Double(blue) / 255.0,
+            opacity: Double(alpha) / 255.0
+        )
+    }
+}
+
+struct ThemePalette {
+    let windowBackground: Color
+    let card: Color
+    let border: Color
+    let mutedFill: Color
+    let subtleFill: Color
+    let text: Color
+    let textSecondary: Color
+    let textTertiary: Color
+    let accent: Color
+    let accentFill: Color
+    let onAccent: Color
+    let gcp: Color
+    let aws: Color
+    let alert: Color
+}
+
+enum AppTheme: String, CaseIterable, Identifiable {
+    case mochaMuted
+    case neutral
+
+    static let storageKey = "cloudlab.theme"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mochaMuted: return "Catppuccin Mocha · Muted"
+        case .neutral: return "Neutral · Black & White"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .mochaMuted: return "Mocha Muted"
+        case .neutral: return "Neutral"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .mochaMuted: return "moon.stars.fill"
+        case .neutral: return "circle.lefthalf.filled"
+        }
+    }
+
+    var palette: ThemePalette {
+        switch self {
+        case .mochaMuted:
+            return ThemePalette(
+                windowBackground: Color(hex: "#11111b"),
+                card: Color(hex: "#1e1e2e"),
+                border: Color(hex: "#313244"),
+                mutedFill: Color(hex: "#2b2b3d"),
+                subtleFill: Color(hex: "#232334"),
+                text: Color(hex: "#cdd6f4"),
+                textSecondary: Color(hex: "#a6adc8"),
+                textTertiary: Color(hex: "#7f849c"),
+                accent: Color(hex: "#a6a0d0"),
+                accentFill: Color(hex: "#6d6794"),
+                onAccent: Color(hex: "#f4f3fb"),
+                gcp: Color(hex: "#82a0d8"),
+                aws: Color(hex: "#dca67b"),
+                alert: Color(hex: "#e07d8c")
+            )
+        case .neutral:
+            return ThemePalette(
+                windowBackground: Color(hex: "#0b0b0c"),
+                card: Color(hex: "#151516"),
+                border: Color(hex: "#2c2c2e"),
+                mutedFill: Color(hex: "#232325"),
+                subtleFill: Color(hex: "#1c1c1e"),
+                text: Color(hex: "#f2f2f0"),
+                textSecondary: Color(hex: "#a6a6a3"),
+                textTertiary: Color(hex: "#787875"),
+                accent: Color(hex: "#d4d4d1"),
+                accentFill: Color(hex: "#d4d4d1"),
+                onAccent: Color(hex: "#111112"),
+                gcp: Color(hex: "#e2e2de"),
+                aws: Color(hex: "#8f8f8c"),
+                alert: Color(hex: "#c98a8a")
+            )
+        }
+    }
+
+    static func load() -> AppTheme {
+        guard let raw = UserDefaults.standard.string(forKey: storageKey),
+              let theme = AppTheme(rawValue: raw) else { return .mochaMuted }
+        return theme
+    }
+}
 
 enum Palette {
-    static let accent = Color(red: 0.32, green: 0.46, blue: 0.96)
-    static let alert = Color(red: 0.89, green: 0.42, blue: 0.36)
-    static let neutral = Color(nsColor: .secondaryLabelColor)
-    static let mutedFill = Color.primary.opacity(0.055)
-    static let subtleFill = Color.primary.opacity(0.04)
-    static let border = Color.primary.opacity(0.08)
-    static let card = Color(nsColor: .controlBackgroundColor)
+    static var current: ThemePalette = AppTheme.load().palette
+
+    static var windowBackground: Color { current.windowBackground }
+    static var card: Color { current.card }
+    static var border: Color { current.border }
+    static var mutedFill: Color { current.mutedFill }
+    static var subtleFill: Color { current.subtleFill }
+    static var text: Color { current.text }
+    static var textSecondary: Color { current.textSecondary }
+    static var textTertiary: Color { current.textTertiary }
+    static var accent: Color { current.accent }
+    static var accentFill: Color { current.accentFill }
+    static var onAccent: Color { current.onAccent }
+    static var gcp: Color { current.gcp }
+    static var aws: Color { current.aws }
+    static var alert: Color { current.alert }
+    static var neutral: Color { current.textSecondary }
+
+    static func cloud(_ cloud: CloudKind) -> Color {
+        switch cloud {
+        case .gcp: return gcp
+        case .aws: return aws
+        }
+    }
 }

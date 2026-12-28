@@ -37,6 +37,7 @@ management for each runtime - all without Electron.
 - [Python SDKs and drop-in compatibility](#python-sdks-and-drop-in-compatibility)
 - [Using Cloud Lab](#using-cloud-lab)
   - [Main window](#main-window)
+  - [Theme](#theme)
   - [Resource allocation (secondary)](#resource-allocation-secondary)
   - [Runtime management (tertiary)](#runtime-management-tertiary)
   - [Recent activity](#recent-activity)
@@ -77,8 +78,9 @@ do not provide.
 ## Features
 
 - **Live status** - Colima VM specs, Docker Engine reachability, and active-provider health: Floci GCP / LocalCloud for GCP and Floci / LocalStack for AWS, with the active provider's service count (28 / 139 on Floci, 23 / 35 on the fallbacks). Refreshes every 2.5 s silently in the background: routine checks never show spinners, disable controls, or flash the UI, and only real problems raise a banner.
+- **Focused hierarchy** - one clear primary action (**Health check**), with **Stop Everything** demoted to a quiet secondary control. Card content descends in emphasis: cloud name (largest, cloud-colored) → service count/state → endpoint + budget → **Show services** disclosure (collapsed by default) → muted Stop/Restart/Logs/Reset actions. Only one cloud's service chips expand at a time, keeping cards compact and the important information above the fold.
+- **Muted Catppuccin theme + Neutral option** - default **Catppuccin Mocha · Muted** (deep dark surfaces, low-saturation text, muted lavender action accent) uses a separate muted blue for **GCP** and muted peach for **AWS**; **Neutral · Black & White** is a fully monochrome alternative. Switch live from the header `⋯` → **Theme**, the app menu **Theme**, or the menu bar **Theme** submenu; the choice persists. No bright green status color, repeated success badges, or Recent activity gradient.
 - **Floci primary, fallbacks selectable** - each cloud card's small runtime selector shows the active provider (e.g. `Floci GCP ▾` / `Floci ▾`): Floci GCP + Floci are primary, while LocalCloud + LocalStack are secondary fallbacks. Switch from the selector, the card's `⋯` menu (**Switch to LocalCloud (fallback)** / **Switch to LocalStack (fallback)**), the Manage sheet, the menu bar **GCP runtime / AWS runtime** submenus, or `./emu switch`. Switching stops the old runtime, starts the selected one, preserves its data volume, and updates `providers.json` so `env.sh` follows. The switch control stays deliberately low-emphasis and is not competing with the primary action.
-- **Focused hierarchy** - one clear primary action (**Health check**), with **Stop Everything** demoted to a quiet secondary control. Two compact cloud cards use their space for informative service chips, always visible without a Show services toggle, plus service count, endpoint, and memory budget. One restrained accent hue + neutral surfaces replaces repeated green success badges, status pills, and the old Recent activity gradient.
 - **One-click controls** - Start/Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Logs / Reset. LocalCloud's Console button appears only while LocalCloud is the active GCP runtime; Cloud Lab itself is the UI for both Floci emulators.
 - **Health check** - provider-aware real end-to-end requests: on Floci GCP, Cloud Storage, Pub/Sub, Secret Manager, and BigQuery; on LocalCloud, Cloud Storage, Pub/Sub, Spanner, and BigQuery; on either AWS runtime, STS, S3, DynamoDB, and SQS. Produces a PASS/FAIL/SKIP report you can copy.
 - **Diagnostics** - failed actions open a logs sheet with the exact command, exit code/timeout, and stdout/stderr; crashed or stuck containers, OOM kills and Docker outages raise a problem banner and auto-open the relevant logs.
@@ -89,7 +91,7 @@ do not provide.
 - **Project links** - a **Projects** strip and a Vim-navigable manager sheet (`p` or `⇧⌘P`) for saving local app URLs such as `http://localhost:8501` and marking each as connected to GCP, AWS, or both. Saved links open straight from the main window.
 - **Keyboard-first** - Vim motions (`j`/`k`/`h`/`l`, `gg`/`G`, `/` search, `?` help) and full keyboard operation of Resource allocation, runtime management, logs, reset confirmation, and Project links popups.
 - **Findable launcher** - `./app/install-app.sh` builds and installs **Cloud Lab.app** into `/Applications` (or `~/Applications` when `/Applications` is not writable), registers it with LaunchServices and Spotlight (`lsregister` + `mdimport`), and installs a `cloudlab` command. Reopen from Spotlight/Launchpad/Finder as **Cloud Lab**, by running `cloudlab` in Terminal, or by clicking the menu bar cloud icon if the app is still running with its window closed. `./app/build-app.sh` alone only builds the repo copy `app/CloudLab.app`.
-- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, provider-aware Console/API info, Resource allocation, Project links, GCP/AWS runtime submenus for switching providers, Start/Stop Everything, Quit.
+- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, provider-aware Console/API info, Resource allocation, Project links, GCP/AWS runtime submenus for switching providers, the **Theme** submenu, Start/Stop Everything, Quit.
 - **No Electron, no package managers** - one SwiftUI/AppKit binary compiled with `swiftc`; no Swift packages, Node, or third-party app frameworks.
 
 ## Screenshots
@@ -288,15 +290,32 @@ What `sdk-smoke-test.py` verifies:
 
 ### Main window
 
-- **Header** - app identity, manual refresh, and the `⋯` menu for Resource allocation and Project links. There is no repeated overall-status pill or banner.
-- **Primary action row** - **Health check** is the single prominent primary action. **Start Everything / Stop Everything** remains available as a muted secondary control on the right (state-aware: Start when stopped/partial, Stop when everything runs; data is kept).
-- **Cloud runtimes** - GCP and AWS cards for the active provider: current provider + version in the subtitle, a compact service count with endpoint and memory budget, always-visible service chips (no Show services toggle), low-emphasis Stop/Restart controls, Logs, Reset, a `⋯` manage menu, and a small runtime selector pill showing the current provider (e.g. `Floci GCP ▾` / `Floci ▾`) with a chevron. Both cards are balanced in height; the chips fill the space with useful information instead of leaving blank cards.
+- **Header** - app identity, manual refresh, and the `⋯` menu for Resource allocation, Project links, and **Theme**. There is no repeated overall-status pill or banner.
+- **Primary action row** - **Health check** is the single prominent primary action. **Start Everything / Stop Everything** remains available as a muted secondary control on the right (state-aware: Start when stopped/partial, Stop when running; data is kept).
+- **Cloud runtimes** - two compact, equal-header cards for GCP and AWS, each color-coded for its cloud (muted blue for GCP, muted peach for AWS). Information is deliberately incremental:
+  1. **Cloud identity** at the top: cloud icon + `GCP` / `AWS` in the largest, cloud-colored card title, with provider + version underneath.
+  2. **Service metric**: compact service count (`28 services ready` / `139 services available`) plus endpoint, "always free", and memory budget.
+  3. **`Show services` disclosure**: collapsed by default; expanding one cloud collapses the other. Service chips use the cloud's color for available services.
+  4. **Low-emphasis actions**: Stop, Restart, Logs, Reset, plus the tiny runtime selector pill (e.g. `Floci GCP ▾`) and `⋯` manage menu in the card header.
   - **Switching runtimes (secondary)** - click the runtime selector pill, use the card's `⋯` menu (**Switch to LocalCloud (fallback)** / **Switch to LocalStack (fallback)**), open the Manage sheet's header button, use the menu bar **GCP runtime / AWS runtime** submenus, or run `./emu switch`. Switching stops the old runtime, starts the selected one, preserves its data volume, updates `providers.json` so `env.sh` follows, and prints a banner reminding you to re-source `env.sh` in open terminals. LocalCloud adds its Console button only while it is the active GCP runtime. The switch affordance stays deliberately small and secondary.
 - **Environment** - a single compact strip for Colima VM (specs, Start/Stop) and Docker Engine reachability, without duplicate status badges.
-- **Projects** - saved app links as clickable pills (cloud badge + host URL); **Add link** / **Manage links** opens the Project links sheet.
+- **Projects** - saved app links as clickable pills (cloud badge colored for GCP / AWS / both, plus host URL); **Add link** / **Manage links** opens the Project links sheet.
 - **Terminal** - `New terminal` opens Terminal with `env.sh` loaded; `Copy command` copies the setup line.
-- **Recent activity** - the latest API requests observed on GCP and AWS, newest first, in the same flat card style as the rest of the window (no gradient).
+- **Recent activity** - the latest API requests observed on GCP and AWS, newest first, in the same flat card style as the rest of the window (no gradient); GCP uses the blue accent and AWS the peach accent.
 - **Footer** - compact keyboard hint, refresh cadence, and "Local only · no billing".
+
+### Theme
+
+Cloud Lab ships two built-in themes in `app/Theme.swift`:
+
+| Theme | Default | Character | GCP / AWS colors |
+| --- | --- | --- | --- |
+| **Catppuccin Mocha · Muted** | Yes | Deep dark Catppuccin Mocha surfaces (`#11111b` window, `#1e1e2e` cards), low-saturation text, muted lavender action accent | Muted blue `#82a0d8` / muted peach `#dca67b` |
+| **Neutral · Black & White** | No | Near-black monochrome surfaces with neutral grays and white primary actions; no hue except a desaturated alert | Light gray / mid gray |
+
+- Switch live from the header `⋯` → **Theme**, the app menu **Theme**, or the menu bar **Theme** submenu. The choice takes effect immediately across the window and sheets and persists in `UserDefaults` under `cloudlab.theme`.
+- Blue is reserved for GCP identity (icon, title, border tint, service dots, chips, resource rows) and peach for AWS; the general UI accent is muted lavender rather than bright blue, and secondary controls are neutral gray. There are no bright-green success treatments.
+- The Neutral theme is fully monochrome so you can keep the same hierarchy without any color coding.
 
 ### Resource allocation (secondary)
 
@@ -308,7 +327,7 @@ Open it from the header `⋯` menu, the menu bar icon, or press `/` (search read
   - **Standard** - sets every enabled service to the recommended default (6.0 GB total).
   - **Maximize** - starts from defaults and fills the remaining budget up to the hard cap, distributed proportionally to each service's remaining headroom and clamped to each service's maximum. It never exceeds the cap (7.5 GB here) and never exceeds a per-service maximum. If defaults would not fit a smaller cap, it starts from minimums and grows only to the cap.
   - Any manual slider change shows **Custom**; switching preset discards manual tweaks for that draft until you apply or cancel.
-- **Per service**: enable switch, RAM slider, and **Min / Default (recommended) / Max** values. Tagged `native` services get real per-service caps:
+- **Per service**: enable switch, RAM slider, and **Min / Default (recommended) / Max** values. Each cloud section and its rows are color-coded (GCP muted blue, AWS muted peach); toggles and sliders inherit the row's cloud color, while selection, search focus, and the budget bar use the muted lavender accent. Tagged `native` services get real per-service caps:
   - **BigQuery** - `services.catalog.bigquery.config.memory_limit` (DuckDB query memory)
   - **Memorystore** - `services.catalog.memorystore.config.max_memory` (Valkey `maxmemory`)
   - **Cloud SQL** - `services.catalog.cloudsql.config.mysql_innodb_buffer_pool_size` (allocation ÷ 8, clamped 32-512 MB)
@@ -342,7 +361,7 @@ Notes:
 
 ### Recent activity
 
-A **Recent activity** card below the main controls - flat and visually identical to the other cards, with no gradient - shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`).
+A **Recent activity** card below the main controls - flat and visually identical to the other cards, with no gradient - shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`). GCP rows and badges use the muted blue cloud accent, AWS rows and badges use muted peach; failed statuses use the muted alert red and successful statuses stay neutral (no green).
 
 - **AWS on Floci** - Floci's container writes every request/response as one HAR-shaped JSON line (`FLOCI_REQUEST_LOG_ENABLED=true`, `/app/data/floci-requests.jsonl`). Cloud Lab reads the newest lines and maps S3 REST paths/queries (CreateBucket, PutObject, GetObject, GetBucketWebsite, DeleteObject, ...), `X-Amz-Target` actions (DynamoDB, SQS, SSM, Secrets Manager, ...), Query-protocol actions (STS, SNS, EC2, IAM, CloudFormation, ...), and Lambda REST paths to provider/service/operation with the real HTTP status. **Security note:** Floci's request log contains request/response bodies including secrets; it lives only in the local Docker volume.
 - **GCP on Floci GCP** - Floci logs every API request at INFO (`Incoming request: POST /google.pubsub.v1.Publisher/CreateTopic`, `/bigquery/v2/...`, `/v1/projects/.../secrets`, `/storage/v1/...`, etc.). Cloud Lab maps those paths to service badges and operation names (`CreateTopic`, `Publish`, `Query`, `CreateSecret`, `UploadObject`, `ListBuckets`, ...); status codes are not present in that log, so rows show operation + time only. The app's own `/_floci/health` polling is filtered out.
@@ -355,7 +374,7 @@ A **Recent activity** card below the main controls - flat and visually identical
 Keep local apps (for example a Streamlit app on `http://localhost:8501`) one click away from Cloud Lab.
 
 - Open **Project links** with `p` on the main window, `⇧⌘P`, the header `⋯` menu, the menu bar icon, or the Projects strip's **Add link** / **Manage links** button.
-- Each link has a **Name** (optional; defaults to the host), **URL**, and **Connected cloud** badge (`GCP`, `AWS`, or `GCP + AWS`). Bare local addresses such as `localhost:8501` are normalized to `http://`; other bare hosts get `https://`.
+- Each link has a **Name** (optional; defaults to the host), **URL**, and **Connected cloud** badge (`GCP` muted blue, `AWS` muted peach, `GCP + AWS` lavender; grayscale in the Neutral theme). Bare local addresses such as `localhost:8501` are normalized to `http://`; other bare hosts get `https://`.
 - Saved links appear as clickable pills in the **Projects** strip on the main window; clicking one opens it in your default browser with the cloud badge visible. The strip and sheet both support the full Vim key flow.
 - Links are stored locally in `projects.json` (gitignored). The sheet supports adding, editing, changing the cloud badge, opening, and removing links.
 
@@ -380,7 +399,7 @@ Press **`?`** in the app for the full overlay.
 | `⌘⇧H` | Run Health check |
 | `⌘⇧/` | Toggle shortcuts overlay |
 
-`j`/`k` follows the visual reading order: header refresh + menu, primary action row (Health check, then Stop Everything), each cloud card top to bottom (runtime selector pill, `⋯` manage menu, Stop, Restart, Logs, Reset), Environment (Colima, Docker), Projects (link pills, then Manage links), Terminal (New terminal, Copy command), then the footer. `h`/`l` moves within the current control row. Pressing `Enter` on a card's runtime selector switches that cloud to the other provider (with the same stop/start flow as the menu); clicking the selector shows both runtime choices with the current one checked, and the card `⋯` menu has an explicit **Switch to LocalCloud/LocalStack** item.
+`j`/`k` follows the visual reading order: header refresh + menu, primary action row (Health check, then Stop Everything), each cloud card top to bottom (runtime selector pill, `⋯` manage menu, **Show services / Hide services**, Stop, Restart, Logs, Reset), Environment (Colima, Docker), Projects (link pills, then Manage links), Terminal (New terminal, Copy command), then the footer. `h`/`l` moves within the current control row. Pressing `Enter` on **Show services** expands that cloud's chips; it starts collapsed on every launch and expanding one cloud collapses the other. Pressing `Enter` on a card's runtime selector switches that cloud to the other provider (with the same stop/start flow as the menu); clicking the selector shows both runtime choices with the current one checked, and the card `⋯` menu has an explicit **Switch to LocalCloud/LocalStack** item. Theme changes live under the header `⋯` menu or the app/menu-bar **Theme** menus.
 
 **Resource allocation sheet**
 
@@ -509,7 +528,7 @@ python sdk-smoke-test.py
 │   ├── RuntimeProviders.swift   # Floci/LocalCloud + Floci/LocalStack provider model
 │   ├── ActivityFeed.swift       # Floci/LocalStack/LocalCloud request parsers, live card
 │   ├── ProjectLinks.swift       # project link store, Projects strip, manager sheet
-│   ├── Theme.swift              # restrained shared palette, cards, buttons, accent
+│   ├── Theme.swift              # Catppuccin Mocha (muted) + Neutral palettes, cloud accents, persistence
 │   ├── build-app.sh
 │   ├── install-app.sh           # build + /Applications/Cloud Lab.app + cloudlab launcher
 │   └── make-icon.swift

@@ -141,17 +141,19 @@ struct KeyboardHelpCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                IconBadge(systemName: "keyboard.fill", color: Palette.accent)
+                IconBadge(systemName: "keyboard.fill", color: Palette.textSecondary)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Keyboard shortcuts")
                         .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Palette.text)
                     Text("Navigate and operate Cloud Lab without a mouse. Press ? or Esc to close.")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                 }
                 Spacer()
                 Button("Close") { onClose() }
                     .buttonStyle(.borderedProminent)
+                    .tint(Palette.accentFill)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(16)
@@ -163,7 +165,7 @@ struct KeyboardHelpCard: View {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(section.title)
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Palette.textSecondary)
                         VStack(spacing: 5) {
                             ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
                                 HStack(alignment: .top, spacing: 8) {
@@ -172,10 +174,10 @@ struct KeyboardHelpCard: View {
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
                                         .frame(minWidth: 92, alignment: .leading)
-                                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.07)))
+                                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.text.opacity(0.07)))
                                     Text(item.label)
                                         .font(.system(size: 11.5))
-                                        .foregroundStyle(.primary)
+                                        .foregroundStyle(Palette.text)
                                         .lineLimit(2)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Spacer(minLength: 0)
@@ -192,11 +194,11 @@ struct KeyboardHelpCard: View {
         .frame(width: 880, height: 480)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
+                .fill(Palette.card)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                .strokeBorder(Palette.text.opacity(0.12), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.28), radius: 24, x: 0, y: 10)
     }

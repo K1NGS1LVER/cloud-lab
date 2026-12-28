@@ -16,7 +16,13 @@ enum ProjectCloud: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var color: Color { Palette.accent }
+    var color: Color {
+        switch self {
+        case .gcp: return Palette.gcp
+        case .aws: return Palette.aws
+        case .both: return Palette.accent
+        }
+    }
 
     func next(_ delta: Int) -> ProjectCloud {
         let all = ProjectCloud.allCases
@@ -324,11 +330,11 @@ struct CloudTag: View {
 struct ProjectsStrip: View {
     @EnvironmentObject var model: AppModel
 
-    private let accent = Palette.accent
+    private let accent = Palette.textSecondary
 
     var body: some View {
         HStack(spacing: 14) {
-            IconBadge(systemName: "link", color: accent, size: 40)
+            IconBadge(systemName: "link", color: accent, size: 38)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Projects")
                     .font(.system(size: 14, weight: .semibold))
@@ -336,7 +342,7 @@ struct ProjectsStrip: View {
                      ? "Add a local app URL like http://localhost:8501"
                      : "\(model.projects.count) linked project\(model.projects.count == 1 ? "" : "s")")
                     .font(.system(size: 12.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
                     .lineLimit(1)
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -355,17 +361,17 @@ struct ProjectsStrip: View {
                                         .lineLimit(1)
                                     Text(link.displayURL)
                                         .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Palette.textSecondary)
                                         .lineLimit(1)
                                     CloudTag(cloud: link.cloud)
                                     Image(systemName: "arrow.up.right")
                                         .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Palette.textSecondary)
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.045)))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.text.opacity(0.045)))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.text.opacity(0.08), lineWidth: 1))
                             }
                             .buttonStyle(.plain)
                             .help("Open \(link.url) · connected to \(link.cloud.label)")
@@ -384,10 +390,11 @@ struct ProjectsStrip: View {
                 Label(model.projects.isEmpty ? "Add link" : "Manage links", systemImage: model.projects.isEmpty ? "plus" : "slider.horizontal.3")
             }
             .buttonStyle(.bordered)
+            .tint(Palette.textSecondary)
             .help("Open the project links window (p)")
             .keyboardTarget("projects.manage")
         }
-        .controlSize(.large)
+        .controlSize(.regular)
         .cardStyle(padding: 16)
     }
 }
@@ -417,17 +424,21 @@ struct ProjectLinksSheet: View {
             footer
         }
         .frame(width: 840, height: 560)
+        .foregroundStyle(Palette.text)
+        .tint(Palette.textSecondary)
+        .background(Palette.windowBackground)
+        .preferredColorScheme(.dark)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            IconBadge(systemName: "link", color: Palette.accent)
+            IconBadge(systemName: "link", color: Palette.textSecondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Project links")
                     .font(.system(size: 16, weight: .semibold))
                 Text("Save local app URLs and mark which cloud runtime they use.")
                     .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
             }
             Spacer()
             Button("Close") { model.closeProjects() }
@@ -443,7 +454,7 @@ struct ProjectLinksSheet: View {
             HStack {
                 Text("Saved links")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
                 Spacer()
                 Button {
                     model.beginNewProjectLink()
@@ -461,12 +472,12 @@ struct ProjectLinksSheet: View {
                         .font(.system(size: 12.5, weight: .semibold))
                     Text("Press n or click New to add a local URL, such as http://localhost:8501.")
                         .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.text.opacity(0.04)))
             } else {
                 ScrollView {
                     VStack(spacing: 6) {
@@ -484,7 +495,7 @@ struct ProjectLinksSheet: View {
             }
             Text("j/k select · Enter open · e edit · n new · Tab form")
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
@@ -497,7 +508,7 @@ struct ProjectLinksSheet: View {
                     .font(.system(size: 13.5, weight: .semibold))
                 Text(state.editingID == nil ? "Give the app a name, URL, and connected cloud." : "Update the selected app link, or open it from the list.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Palette.textSecondary)
             }
 
             fieldBox(
@@ -533,8 +544,10 @@ struct ProjectLinksSheet: View {
                     model.activateProjectControl("save")
                 } label: {
                     Label(state.editingID == nil ? "Add link" : "Save changes", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Palette.onAccent)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(Palette.accentFill)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(state.draftURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .help("Save this project link (⌘↩)")
@@ -554,7 +567,7 @@ struct ProjectLinksSheet: View {
             }
             Text("You can type localhost:8501 — Cloud Lab adds http:// for local addresses.")
                 .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -566,16 +579,16 @@ struct ProjectLinksSheet: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
             HStack(spacing: 1) {
                 if text.isEmpty && !editing {
                     Text(placeholder)
                         .font(.system(size: 12.5, design: field == "url" ? .monospaced : .default))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                 } else {
                     Text(text)
                         .font(.system(size: 12.5, design: field == "url" ? .monospaced : .default))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Palette.text)
                         .lineLimit(1)
                     if editing {
                         Text("▏")
@@ -588,10 +601,10 @@ struct ProjectLinksSheet: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.text.opacity(0.05)))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(selected || editing ? Palette.accent : Color.primary.opacity(0.12), lineWidth: selected || editing ? 2 : 1)
+                    .strokeBorder(selected || editing ? Palette.accent : Palette.text.opacity(0.12), lineWidth: selected || editing ? 2 : 1)
             )
             .contentShape(Rectangle())
             .onTapGesture {
@@ -599,7 +612,7 @@ struct ProjectLinksSheet: View {
             }
             Text(help)
                 .font(.system(size: 10))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Palette.textTertiary)
         }
     }
 
@@ -608,7 +621,7 @@ struct ProjectLinksSheet: View {
         return VStack(alignment: .leading, spacing: 5) {
             Text("Connected cloud")
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.textSecondary)
             HStack(spacing: 7) {
                 ForEach(ProjectCloud.allCases) { cloud in
                     Button {
@@ -623,11 +636,11 @@ struct ProjectLinksSheet: View {
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(state.draftCloud == cloud ? cloud.color.opacity(0.16) : Color.primary.opacity(0.04))
+                                .fill(state.draftCloud == cloud ? cloud.color.opacity(0.16) : Palette.text.opacity(0.04))
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(state.draftCloud == cloud ? cloud.color.opacity(0.65) : Color.primary.opacity(0.08), lineWidth: 1)
+                                .strokeBorder(state.draftCloud == cloud ? cloud.color.opacity(0.65) : Palette.text.opacity(0.08), lineWidth: 1)
                         )
                     }
                     .buttonStyle(.plain)
@@ -636,10 +649,10 @@ struct ProjectLinksSheet: View {
             }
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.03)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.text.opacity(0.03)))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(selected ? Palette.accent : Color.primary.opacity(0.07), lineWidth: selected ? 2 : 1)
+                .strokeBorder(selected ? Palette.accent : Palette.text.opacity(0.07), lineWidth: selected ? 2 : 1)
         )
         .vimFocusRing(selected, radius: 10)
     }
@@ -656,7 +669,7 @@ struct ProjectLinksSheet: View {
                 .lineLimit(1)
         }
         .font(.system(size: 10, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Palette.textSecondary)
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
@@ -681,7 +694,7 @@ struct ProjectLinkRow: View {
                     }
                     Text(link.displayURL)
                         .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Palette.textSecondary)
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -699,11 +712,11 @@ struct ProjectLinkRow: View {
         .padding(9)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(selected ? Palette.accent.opacity(0.13) : Color.primary.opacity(0.035))
+                .fill(selected ? Palette.accent.opacity(0.13) : Palette.text.opacity(0.035))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(selected ? Palette.accent.opacity(0.45) : Color.primary.opacity(0.07), lineWidth: 1)
+                .strokeBorder(selected ? Palette.accent.opacity(0.45) : Palette.text.opacity(0.07), lineWidth: 1)
         )
         .vimFocusRing(keyboardSelected)
     }
