@@ -2,7 +2,7 @@
 # Start/stop/status for LocalCloud (GCP) + LocalStack (AWS).
 set -u
 
-ROOT="$HOME/cloud-emulators"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$HOME/.local/bin:$PATH"
 
 ensure_docker() {
