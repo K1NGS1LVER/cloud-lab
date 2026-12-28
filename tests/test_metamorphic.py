@@ -125,13 +125,13 @@ class TestProviderSwitchMetamorphic(unittest.TestCase):
 
     def test_switch_arg_validation_exits_2_for_bad_cloud(self):
         for args in ("switch db floci", "switch aws db", "switch", "switch aws"):
-            r = subprocess.run(["/Users/dan/cloud-emulators/emu"] + args.split(),
+            r = subprocess.run([str(ROOT / "emu")] + args.split(),
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 2, args)
 
     def test_switch_to_current_is_noop_and_stable(self):
         for cloud in ("gcp", "aws"):
-            r = subprocess.run(["/Users/dan/cloud-emulators/emu", "switch", cloud,
+            r = subprocess.run([str(ROOT / "emu"), "switch", cloud,
                                 ("floci-gcp" if cloud == "gcp" else "floci")],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0)
@@ -143,7 +143,7 @@ class TestProviderSwitchMetamorphic(unittest.TestCase):
         try:
             current = json.loads(original)
             for _ in range(3):
-                r = subprocess.run(["/Users/dan/cloud-emulators/emu", "status"], capture_output=True, text=True)
+                r = subprocess.run([str(ROOT / "emu"), "status"], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0)
             self.assertEqual(json.loads(PROVIDERS.read_text()), current)
         finally:

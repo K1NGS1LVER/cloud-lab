@@ -135,9 +135,9 @@ do not provide.
 ## Installation
 
 ```bash
-# 1. Clone into ~/cloud-emulators (recommended; the app and scripts default to this location)
-git clone https://github.com/K1NGS1LVER/cloud-lab.git ~/cloud-emulators
-cd ~/cloud-emulators
+# 1. Clone into ~/projects/cloud_computing/cloud-lab (recommended; the app and scripts default to this location)
+git clone https://github.com/K1NGS1LVER/cloud-lab.git ~/projects/cloud_computing/cloud-lab
+cd ~/projects/cloud_computing/cloud-lab
 
 # 2. Install prerequisites (if you don't have them)
 brew install colima docker
@@ -165,27 +165,27 @@ cloudlab                          # CLI launcher installed in ~/.local/bin and H
 > your Mac (`mdutil -s /` reports "Indexing disabled"), open Cloud Lab from Launchpad/Applications or run
 > `cloudlab`; re-enable Spotlight indexing with `sudo mdutil -i on /` if you want it searchable there.
 
-> Cloning somewhere other than `~/cloud-emulators` is supported by the scripts (they resolve their own directory)
+> Cloning somewhere other than `~/projects/cloud_computing/cloud-lab` is supported by the scripts (they resolve their own directory)
 > and by the app when launched from the repo; you can also set `CLOUDLAB_HOME=/path/to/repo` for the app.
 
 ## Quick start
 
 ```bash
 # Start Colima (if needed), Floci GCP, and Floci
-~/cloud-emulators/emu start
+~/projects/cloud_computing/cloud-lab/emu start
 
 # Or use the app's "Start Everything" button / menu bar extra
 
 # Wire your current terminal to the active providers
-source ~/cloud-emulators/env.sh
+source ~/projects/cloud_computing/cloud-lab/env.sh
 
 # Check status
-~/cloud-emulators/emu status
+~/projects/cloud_computing/cloud-lab/emu status
 
 # Optional: switch a cloud to its fallback runtime (Floci remains the default)
-~/cloud-emulators/emu switch gcp localcloud
-~/cloud-emulators/emu switch aws localstack
-source ~/cloud-emulators/env.sh   # re-source after switching providers
+~/projects/cloud_computing/cloud-lab/emu switch gcp localcloud
+~/projects/cloud_computing/cloud-lab/emu switch aws localstack
+source ~/projects/cloud_computing/cloud-lab/env.sh   # re-source after switching providers
 ```
 
 With Floci primary, `env.sh` exports `GOOGLE_CLOUD_PROJECT=floci-local` plus the gRPC/REST
@@ -196,12 +196,12 @@ Open a new terminal (or re-source `env.sh`) after a provider switch, or `unset` 
 
 ## Python SDKs and drop-in compatibility
 
-After `source ~/cloud-emulators/env.sh`, most Python SDKs work unchanged against the local emulators.
+After `source ~/projects/cloud_computing/cloud-lab/env.sh`, most Python SDKs work unchanged against the local emulators.
 A few LocalCloud services need one explicit client option because their libraries do not read a custom emulator variable.
 Install the SDKs in a virtualenv and run the included smoke test:
 
 ```bash
-source ~/cloud-emulators/env.sh
+source ~/projects/cloud_computing/cloud-lab/env.sh
 python3 -m venv .venv-sdk && source .venv-sdk/bin/activate
 pip install -r requirements-sdk.txt
 python sdk-smoke-test.py          # or --gcp-only / --aws-only / --skip-lambda
@@ -464,17 +464,17 @@ Press **`?`** in the app for the full overlay.
 cloudlab
 
 # Start/stop/status the active providers (Floci primary by default)
-~/cloud-emulators/emu start
-~/cloud-emulators/emu stop
-~/cloud-emulators/emu status
+~/projects/cloud_computing/cloud-lab/emu start
+~/projects/cloud_computing/cloud-lab/emu stop
+~/projects/cloud_computing/cloud-lab/emu status
 
 # Switch a cloud between primary Floci and its fallback runtime
-~/cloud-emulators/emu switch gcp localcloud   # or: emu switch gcp floci-gcp
-~/cloud-emulators/emu switch aws localstack   # or: emu switch aws floci
-source ~/cloud-emulators/env.sh                # re-source after switching
+~/projects/cloud_computing/cloud-lab/emu switch gcp localcloud   # or: emu switch gcp floci-gcp
+~/projects/cloud_computing/cloud-lab/emu switch aws localstack   # or: emu switch aws floci
+source ~/projects/cloud_computing/cloud-lab/env.sh                # re-source after switching
 
 # Point the current shell at the active providers
-source ~/cloud-emulators/env.sh
+source ~/projects/cloud_computing/cloud-lab/env.sh
 
 # Floci runtime management (used by emu and Cloud Lab)
 ./floci-run.py aws ensure | restart | stop | reset | upgrade | reinstall | set-version <tag> | latest
@@ -518,7 +518,7 @@ python sdk-smoke-test.py
 ## Data, config, and generated files
 
 ```
-~/cloud-emulators/
+~/projects/cloud_computing/cloud-lab/
 ├── app/                         # SwiftUI app sources, build script, icon
 │   ├── CloudLabApp.swift        # main app, cards, logs, menu bar, health checks
 │   ├── ResourcePlan.swift       # 58-service catalog, budgets, config apply
@@ -549,11 +549,11 @@ python sdk-smoke-test.py
 | Path | Purpose |
 | --- | --- |
 | `~/.local/share/localcloud/localcloud.yaml` | LocalCloud fallback config (services, memory, native caps, pinned `host.image`). Backups: `.cloudlab.bak` (resource apply), `.upgrade.bak` (version change). |
-| `~/cloud-emulators/providers.json` | Active GCP/AWS provider selection (`floci-gcp` or `localcloud`, `floci` or `localstack`) and pinned Floci images (`flociGcpImage`, `flociAwsImage`). |
-| `~/cloud-emulators/resources.json` | Per-service allocation and enabled flags from Resource allocation; Floci memory and disabled-service flags derive from it. |
-| `~/cloud-emulators/runtimes.json` | LocalStack fallback image selection (`localstack.image`). |
-| `~/cloud-emulators/localcloud-catalog.json` | Cached list of LocalCloud fallback service IDs from `/services`. |
-| `~/cloud-emulators/projects.json` | Saved Project links (name, URL, connected cloud). |
+| `~/projects/cloud_computing/cloud-lab/providers.json` | Active GCP/AWS provider selection (`floci-gcp` or `localcloud`, `floci` or `localstack`) and pinned Floci images (`flociGcpImage`, `flociAwsImage`). |
+| `~/projects/cloud_computing/cloud-lab/resources.json` | Per-service allocation and enabled flags from Resource allocation; Floci memory and disabled-service flags derive from it. |
+| `~/projects/cloud_computing/cloud-lab/runtimes.json` | LocalStack fallback image selection (`localstack.image`). |
+| `~/projects/cloud_computing/cloud-lab/localcloud-catalog.json` | Cached list of LocalCloud fallback service IDs from `/services`. |
+| `~/projects/cloud_computing/cloud-lab/projects.json` | Saved Project links (name, URL, connected cloud). |
 | Docker volumes | `floci_gcp_data` (GCP Floci data + logs), `floci_aws_data` (AWS Floci data + `/app/data/floci-requests.jsonl`), `localcloud-data`, `localstack_data`. |
 
 > Floci keeps its persisted state in `floci_gcp_data` / `floci_aws_data` (`FLOCI_GCP_STORAGE_MODE` / `FLOCI_STORAGE_MODE=hybrid`) and the Floci AWS request log lives at `/app/data/floci-requests.jsonl` inside its volume. LocalCloud keeps its data in `localcloud-data` across stop/restart/reinstall. LocalStack's `localstack_data` volume is preserved, but in **LocalStack Community 4.14.0** S3 state did not survive container restarts in our testing (DynamoDB snapshots did).
@@ -584,7 +584,7 @@ Floci and the fallback runtimes change over time; Cloud Lab is built to survive 
 | Port 4566 already in use when starting AWS | Only one AWS runtime can own `:4566`. Stop the other one (`./emu switch aws floci` or `./emu switch aws localstack`), then start again; `docker ps` shows whether `floci-aws` or `localstack` holds the port. |
 | Port 4588 already in use | Stop the conflicting process or the other Floci instance; `floci-run.py gcp ensure` recreates only the Cloud Lab `floci-gcp` container. |
 | Floci container shows stopped with an error | Open Logs or run `docker logs floci-gcp` / `docker logs floci-aws`; reinstall or pin the previous known-good tag from the `⋯` manage menu. |
-| `env.sh` still points at the old GCP runtime after switching | Re-run `source ~/cloud-emulators/env.sh` (or open a `New terminal`); the script reads `providers.json` each time it is sourced. |
+| `env.sh` still points at the old GCP runtime after switching | Re-run `source ~/projects/cloud_computing/cloud-lab/env.sh` (or open a `New terminal`); the script reads `providers.json` each time it is sourced. |
 | Provider switch fails partway | Check the banner/logs sheet. The selection was saved before the stop/start steps; run `./emu switch gcp floci-gcp` (or `localcloud`) to finish or reverse it. |
 | Floci GCP service missing (Spanner, Memorystore, etc.) | Switch GCP to the LocalCloud fallback: click the `Floci GCP ▾` runtime selector, use the card `⋯` menu's **Switch to LocalCloud (fallback)**, use the Manage sheet header switch, or run `./emu switch gcp localcloud`. Spanner, Memorystore, and full Bigtable admin are LocalCloud-only. |
 | Floci GCP BigQuery / Cloud Run / GKE / Cloud SQL fails to start | These use Docker-backed sidecars. Confirm the Docker socket is mounted and Docker is reachable; check `docker ps -a` for sidecar containers and Floci logs. |

@@ -1,9 +1,9 @@
 # Source this file in any shell that should talk to the local emulators:
-#   source ~/cloud-emulators/env.sh
-# Start them first with ~/cloud-emulators/emu start.
+#   source ~/projects/cloud_computing/cloud-lab/env.sh
+# Start them first with ~/projects/cloud_computing/cloud-lab/emu start.
 # Open a new shell to stop using the emulators.
 
-CLOUDLAB_ROOT="${CLOUDLAB_HOME:-$HOME/cloud-emulators}"
+CLOUDLAB_ROOT="${CLOUDLAB_HOME:-$HOME/projects/cloud_computing/cloud-lab}"
 export PATH="$HOME/.local/bin:/opt/homebrew/share/google-cloud-sdk/bin:$PATH"
 
 _cloudlab_provider() {

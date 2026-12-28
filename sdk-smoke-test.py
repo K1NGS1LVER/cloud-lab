@@ -5,7 +5,7 @@ Defaults follow provider selection in env.sh: Floci GCP + Floci (primary)
 or LocalCloud + LocalStack (fallback). AWS uses boto3; GCP uses google-cloud-*.
 
 Usage:
-    source ~/cloud-emulators/env.sh
+    source ~/projects/cloud_computing/cloud-lab/env.sh
     python3 -m venv .venv-sdk && source .venv-sdk/bin/activate
     pip install -r requirements-sdk.txt
     python sdk-smoke-test.py
@@ -626,10 +626,10 @@ def main():
     do_aws = not args.gcp_only
 
     if do_gcp and not os.environ.get("GOOGLE_CLOUD_PROJECT"):
-        print("Missing GCP environment. Run: source ~/cloud-emulators/env.sh", file=sys.stderr)
+        print("Missing GCP environment. Run: source ~/projects/cloud_computing/cloud-lab/env.sh", file=sys.stderr)
         return 2
     if do_aws and not os.environ.get("AWS_ENDPOINT_URL"):
-        print("Missing AWS environment. Run: source ~/cloud-emulators/env.sh", file=sys.stderr)
+        print("Missing AWS environment. Run: source ~/projects/cloud_computing/cloud-lab/env.sh", file=sys.stderr)
         return 2
 
     gcp_name = "Floci GCP" if GCP_PROVIDER == "floci-gcp" else "LocalCloud"

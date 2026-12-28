@@ -37,7 +37,7 @@ enum Shell {
         if FileManager.default.fileExists(atPath: parent.appendingPathComponent("emu").path) {
             return parent.path
         }
-        return "\(home)/cloud-emulators"
+        return "\(home)/projects/cloud_computing/cloud-lab"
     }()
 
     static var envSourceCommand: String {
@@ -47,8 +47,8 @@ enum Shell {
     }
 
     static var displayEnvSource: String {
-        if projectRoot == "\(home)/cloud-emulators" {
-            return "source ~/cloud-emulators/env.sh"
+        if projectRoot == "\(home)/projects/cloud_computing/cloud-lab" {
+            return "source ~/projects/cloud_computing/cloud-lab/env.sh"
         }
         let path = "\(projectRoot)/env.sh"
         return "source " + (path.contains(" ") ? "\"\(path)\"" : path)
