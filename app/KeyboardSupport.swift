@@ -55,6 +55,7 @@ private struct KeyboardTargetModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .focusEffectDisabled()
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
                     .strokeBorder(Color.accentColor, lineWidth: 2.5)
@@ -77,13 +78,14 @@ extension View {
     }
 
     func vimFocusRing(_ selected: Bool, radius: CGFloat = 9) -> some View {
-        overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Color.accentColor, lineWidth: 2.5)
-                .padding(-3)
-                .opacity(selected ? 1 : 0)
-                .allowsHitTesting(false)
-        )
+        focusEffectDisabled()
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                    .padding(-3)
+                    .opacity(selected ? 1 : 0)
+                    .allowsHitTesting(false)
+            )
     }
 }
 
