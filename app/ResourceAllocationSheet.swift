@@ -335,7 +335,7 @@ struct ResourceAllocationSheet: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            IconBadge(systemName: "slider.horizontal.3", color: .accentColor)
+            IconBadge(systemName: "slider.horizontal.3", color: Palette.accent)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Resource allocation")
                     .font(.system(size: 16, weight: .semibold))
@@ -352,9 +352,8 @@ struct ResourceAllocationSheet: View {
     }
 
     private var barColor: Color {
-        if overBudget { return .red }
-        if total > budget.softCapMiB { return .orange }
-        return .green
+        if overBudget || total > budget.softCapMiB { return Palette.alert }
+        return Palette.accent
     }
 
     private var budgetExplanation: String {
@@ -373,7 +372,7 @@ struct ResourceAllocationSheet: View {
                     .foregroundStyle(.secondary)
                 Text("\(formatMiB(total)) of \(formatMiB(budget.capMiB))")
                     .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(overBudget ? Color.red : Color.primary)
+                    .foregroundStyle(overBudget ? Palette.alert : Color.primary)
                 Spacer()
                 Text("GCP \(formatMiB(gcpTotal))  ·  AWS \(formatMiB(awsTotal))")
                     .font(.system(size: 11.5, weight: .medium))
@@ -401,15 +400,15 @@ struct ResourceAllocationSheet: View {
             if overBudget {
                 Label("Over budget. Lower allocations or disable a service before applying.", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Palette.alert)
             } else if let issue = validationIssue {
                 Label(issue, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Palette.alert)
             } else if let warning = state.warning {
                 Label(warning, systemImage: "info.circle.fill")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Palette.alert)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -427,16 +426,16 @@ struct ResourceAllocationSheet: View {
                     } label: {
                         Text(mode.label)
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(activeMode == mode ? Color.accentColor : Color.primary)
+                            .foregroundStyle(activeMode == mode ? Palette.accent : Color.primary)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .background(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(activeMode == mode ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
+                                    .fill(activeMode == mode ? Palette.accent.opacity(0.16) : Color.primary.opacity(0.05))
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(activeMode == mode ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+                                    .strokeBorder(activeMode == mode ? Palette.accent.opacity(0.55) : Color.clear, lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -466,7 +465,7 @@ struct ResourceAllocationSheet: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(state.searchActive ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(state.searchActive ? Palette.accent : Color.secondary)
                 HStack(spacing: 1) {
                     if state.query.isEmpty && !state.searchActive {
                         Text("Search services (press / to type)")
@@ -479,7 +478,7 @@ struct ResourceAllocationSheet: View {
                         if state.searchActive {
                             Text("▏")
                                 .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(Palette.accent)
                         }
                     }
                     Spacer(minLength: 0)
@@ -502,7 +501,7 @@ struct ResourceAllocationSheet: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(state.searchActive ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: state.searchActive ? 1.5 : 1)
+                    .strokeBorder(state.searchActive ? Palette.accent : Color.primary.opacity(0.08), lineWidth: state.searchActive ? 1.5 : 1)
             )
             .frame(maxWidth: 360)
             .contentShape(Rectangle())
@@ -612,7 +611,7 @@ struct ResourceAllocationSheet: View {
             if let sel = state.selectedID, let spec = ResourceCatalog.spec(id: sel) {
                 let a = state.draft.allocation(spec)
                 Text("Selected: \(spec.name) · \(a.mib) MB\(a.enabled ? "" : " · off")")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Palette.accent)
                     .lineLimit(1)
             }
         }
@@ -666,9 +665,7 @@ struct ResourceAllocationSheet: View {
     }
 
     private func tint(_ cloud: CloudKind) -> Color {
-        cloud == .gcp
-            ? Color(red: 0.16, green: 0.45, blue: 0.96)
-            : Color(red: 0.93, green: 0.56, blue: 0.12)
+        Palette.accent
     }
 }
 
@@ -705,8 +702,8 @@ private struct ResourceRowView: View {
                             .font(.system(size: 9.5, weight: .semibold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1.5)
-                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-                            .foregroundStyle(Color.accentColor)
+                            .background(Capsule().fill(Palette.accent.opacity(0.14)))
+                            .foregroundStyle(Palette.accent)
                             .help(spec.nativeNote ?? "")
                     }
                 }
@@ -743,7 +740,7 @@ private struct ResourceRowView: View {
                     Text("Min \(spec.minMiB) MB")
                     Spacer(minLength: 6)
                     Text("Default \(spec.defaultMiB) MB")
-                        .foregroundStyle(Color.accentColor.opacity(0.95))
+                        .foregroundStyle(Palette.accent.opacity(0.95))
                     Spacer(minLength: 6)
                     Text("Max \(spec.maxMiB) MB")
                 }
@@ -774,11 +771,11 @@ private struct ResourceRowView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(selected ? Color.accentColor.opacity(0.11) : Color(nsColor: .controlBackgroundColor).opacity(enabled ? 1 : 0.5))
+                .fill(selected ? Palette.accent.opacity(0.11) : Color(nsColor: .controlBackgroundColor).opacity(enabled ? 1 : 0.5))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(enabled ? 0.08 : 0.04), lineWidth: selected ? 2.5 : 1)
+                .strokeBorder(selected ? Palette.accent : Color.primary.opacity(enabled ? 0.08 : 0.04), lineWidth: selected ? 2.5 : 1)
         )
         .opacity(enabled || selected ? 1 : 0.68)
         .contentShape(Rectangle())

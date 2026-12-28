@@ -17,8 +17,8 @@ UI that the Floci emulators do not ship themselves.
 
 The previous runtimes remain built in as selectable fallbacks: [LocalCloud](https://local.cloud/docs/)
 (23 GCP services, including Spanner/Bigtable/Memorystore) and [LocalStack](https://docs.localstack.cloud/)
-Community (35 AWS services). Switch providers per cloud from the **Primary / Fallback** pill on each card
-or with `./emu switch`.
+Community (35 AWS services). Switch providers per cloud from the runtime selector on each card (it shows the
+current provider, e.g. **Floci GCP ▾**), the card's `⋯` menu, the Manage sheet, the menu bar, or with `./emu switch`.
 
 It gives you live status, provider switching, start/stop/restart controls, health checks, logs, per-service
 memory budgets, a recent-activity feed, project links, Vim-style keyboard navigation, and upgrade/reinstall/version
@@ -77,18 +77,19 @@ do not provide.
 ## Features
 
 - **Live status** - Colima VM specs, Docker Engine reachability, and active-provider health: Floci GCP / LocalCloud for GCP and Floci / LocalStack for AWS, with the active provider's service count (28 / 139 on Floci, 23 / 35 on the fallbacks). Refreshes every 2.5 s silently in the background: routine checks never show spinners, disable controls, or flash the UI, and only real problems raise a banner.
-- **Floci primary, fallbacks selectable** - each cloud card has a **Primary / Fallback** pill: Floci GCP + Floci are primary; LocalCloud + LocalStack are one click (or `./emu switch`) away. Switching stops the old runtime, starts the selected one, preserves its data volume, and updates `providers.json` so `env.sh` follows.
-- **Focused hierarchy** - one state-aware primary action row (Start Everything or Stop Everything, plus Health check), two cloud runtime cards with services collapsed behind **Show services**, a compact Environment strip (Colima + Docker), a Projects strip, a Terminal strip, and the Recent activity feed. Cloud cards scale with the window height and lead with large service-count metrics, keeping the whole window full without crowding it.
+- **Floci primary, fallbacks selectable** - each cloud card's small runtime selector shows the active provider (e.g. `Floci GCP ▾` / `Floci ▾`): Floci GCP + Floci are primary, while LocalCloud + LocalStack are secondary fallbacks. Switch from the selector, the card's `⋯` menu (**Switch to LocalCloud (fallback)** / **Switch to LocalStack (fallback)**), the Manage sheet, the menu bar **GCP runtime / AWS runtime** submenus, or `./emu switch`. Switching stops the old runtime, starts the selected one, preserves its data volume, and updates `providers.json` so `env.sh` follows. The switch control stays deliberately low-emphasis and is not competing with the primary action.
+- **Focused hierarchy** - one clear primary action (**Health check**), with **Stop Everything** demoted to a quiet secondary control. Two compact cloud cards use their space for informative service chips, always visible without a Show services toggle, plus service count, endpoint, and memory budget. One restrained accent hue + neutral surfaces replaces repeated green success badges, status pills, and the old Recent activity gradient.
 - **One-click controls** - Start/Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Logs / Reset. LocalCloud's Console button appears only while LocalCloud is the active GCP runtime; Cloud Lab itself is the UI for both Floci emulators.
 - **Health check** - provider-aware real end-to-end requests: on Floci GCP, Cloud Storage, Pub/Sub, Secret Manager, and BigQuery; on LocalCloud, Cloud Storage, Pub/Sub, Spanner, and BigQuery; on either AWS runtime, STS, S3, DynamoDB, and SQS. Produces a PASS/FAIL/SKIP report you can copy.
 - **Diagnostics** - failed actions open a logs sheet with the exact command, exit code/timeout, and stdout/stderr; crashed or stuck containers, OOM kills and Docker outages raise a problem banner and auto-open the relevant logs.
-- **Reset data** - per-cloud data reset with a Vim-navigable confirmation overlay (Floci: removes the container + `floci_*_data` volume; LocalCloud: `localcloud reset --local-only`; LocalStack: removes container + `localstack_data` volume).
-- **Resource allocation (secondary)** - a searchable sheet for 58 service budgets with enable switches, RAM sliders, Min / Default / Max values, a live budget bar capped at 60% of host RAM and Colima VM memory, and three presets: **Minimal**, **Standard**, **Maximize** (fills the cap without ever exceeding it or per-service maximums).
-- **Runtime management (tertiary)** - a `⋯` menu on each cloud card for Check for updates, Upgrade to latest, Reinstall current image, and Change version / pin a tag - with Docker Hub resolution, health verification, and automatic rollback on failure. Works for Floci images and the LocalCloud/LocalStack fallbacks.
-- **Recent activity** - a live request feed at the bottom of the main window shows the latest operations on each active runtime - for example `S3 · GetBucketWebsite 404`, `S3 · PutObject 200`, `GCS · UploadObject 200`, `Pub/Sub · Publish` - with status and relative time. It refreshes silently with the rest of the app.
+- **Reset data** - per-cloud data reset with a Vim-navigable confirmation overlay (Floci: removes the container, any Floci-spawned sidecars, and the `floci_*_data` volume; LocalCloud: `localcloud reset --local-only`; LocalStack: removes container + `localstack_data` volume).
+- **Resource allocation (secondary)** - a searchable sheet for 58 service budgets with enable switches, RAM sliders, Min / Default / Max values, a live budget bar capped at 60% of host RAM and Colima VM memory, and three presets: **Minimal**, **Standard**, **Maximize** (fills the cap without ever exceeding it or per-service maximums). On Floci, the enabled cloud sum becomes the container memory limit and disabled matching services are passed as `FLOCI_*_SERVICES_<NAME>_ENABLED=false`.
+- **Runtime management (tertiary)** - a `⋯` menu on each cloud card for Check for updates, Upgrade to latest, Reinstall current image, Change version / pin a tag, and **Switch runtime** - with Docker Hub resolution, health verification, and automatic rollback on failure. Works for Floci images and the LocalCloud/LocalStack fallbacks.
+- **Recent activity** - a flat card styled like every other card at the bottom of the main window shows the latest operations on each active runtime - for example `S3 · GetBucketWebsite 404`, `S3 · PutObject 200`, `GCS · UploadObject 200`, `Pub/Sub · Publish` - with status and relative time. It refreshes silently with the rest of the app.
 - **Project links** - a **Projects** strip and a Vim-navigable manager sheet (`p` or `⇧⌘P`) for saving local app URLs such as `http://localhost:8501` and marking each as connected to GCP, AWS, or both. Saved links open straight from the main window.
 - **Keyboard-first** - Vim motions (`j`/`k`/`h`/`l`, `gg`/`G`, `/` search, `?` help) and full keyboard operation of Resource allocation, runtime management, logs, reset confirmation, and Project links popups.
-- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, provider-aware Console/API info, Resource allocation, Project links, Start/Stop Everything, Quit.
+- **Findable launcher** - `./app/install-app.sh` builds and installs **Cloud Lab.app** into `/Applications` (or `~/Applications` when `/Applications` is not writable), registers it with LaunchServices and Spotlight (`lsregister` + `mdimport`), and installs a `cloudlab` command. Reopen from Spotlight/Launchpad/Finder as **Cloud Lab**, by running `cloudlab` in Terminal, or by clicking the menu bar cloud icon if the app is still running with its window closed. `./app/build-app.sh` alone only builds the repo copy `app/CloudLab.app`.
+- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, provider-aware Console/API info, Resource allocation, Project links, GCP/AWS runtime submenus for switching providers, Start/Stop Everything, Quit.
 - **No Electron, no package managers** - one SwiftUI/AppKit binary compiled with `swiftc`; no Swift packages, Node, or third-party app frameworks.
 
 ## Screenshots
@@ -146,13 +147,21 @@ brew install --cask google-cloud-sdk
 # mkdir -p ~/.local/share/localcloud
 # cp config/localcloud.example.yaml ~/.local/share/localcloud/localcloud.yaml
 
-# 3. Build the app
-./app/build-app.sh
+# 3. Build, install to /Applications, and register with LaunchServices/Spotlight
+./app/install-app.sh
 
-# 4. Launch
-open app/CloudLab.app
-# Optional: drag app/CloudLab.app into /Applications
+# 4. Launch/reopen Cloud Lab
+cloudlab                          # CLI launcher installed in ~/.local/bin and Homebrew's bin
+# Or open "Cloud Lab" from Spotlight / Launchpad / Applications / Finder.
+# The menu bar cloud icon reopens the main window while the app is still running.
 ```
+
+> `./app/build-app.sh` alone builds only the repo copy `app/CloudLab.app`. `./app/install-app.sh` builds it,
+> copies it to `/Applications/Cloud Lab.app` (or `~/Applications/Cloud Lab.app` if `/Applications` is not
+> writable), registers it with LaunchServices and Spotlight, and installs the `cloudlab` launcher. Re-run
+> `./app/install-app.sh` after rebuilding to refresh the installed copy. If Spotlight indexing is disabled on
+> your Mac (`mdutil -s /` reports "Indexing disabled"), open Cloud Lab from Launchpad/Applications or run
+> `cloudlab`; re-enable Spotlight indexing with `sudo mdutil -i on /` if you want it searchable there.
 
 > Cloning somewhere other than `~/cloud-emulators` is supported by the scripts (they resolve their own directory)
 > and by the app when launched from the repo; you can also set `CLOUDLAB_HOME=/path/to/repo` for the app.
@@ -279,15 +288,15 @@ What `sdk-smoke-test.py` verifies:
 
 ### Main window
 
-- **Header** - app identity, overall status pill, manual refresh, and the `⋯` menu for Resource allocation and Project links.
-- **Primary action row** - one state-aware main action (`Start Everything` when stopped/partial, `Stop Everything` when everything runs) plus `Health check`.
-- **Cloud runtimes** - GCP and AWS cards for the active provider: status, provider + version, a large service-count metric, Start/Stop/Restart, Logs, Reset data, and the `⋯` manage menu plus a **Primary / Fallback** provider pill. Cards flex to fill the window height, and **Show services** expands the provider's key service chips one card at a time. On Floci, the pill shows **Primary** for Floci GCP / Floci; switching to LocalCloud / LocalStack shows **Fallback** and brings back LocalCloud's Console button. Switching stops the old runtime and starts the selected one, and prints a banner reminding you to re-source `env.sh` in open terminals.
-- **Environment** - a single compact strip for Colima VM (specs, Start/Stop) and Docker Engine reachability.
+- **Header** - app identity, manual refresh, and the `⋯` menu for Resource allocation and Project links. There is no repeated overall-status pill or banner.
+- **Primary action row** - **Health check** is the single prominent primary action. **Start Everything / Stop Everything** remains available as a muted secondary control on the right (state-aware: Start when stopped/partial, Stop when everything runs; data is kept).
+- **Cloud runtimes** - GCP and AWS cards for the active provider: current provider + version in the subtitle, a compact service count with endpoint and memory budget, always-visible service chips (no Show services toggle), low-emphasis Stop/Restart controls, Logs, Reset, a `⋯` manage menu, and a small runtime selector pill showing the current provider (e.g. `Floci GCP ▾` / `Floci ▾`) with a chevron. Both cards are balanced in height; the chips fill the space with useful information instead of leaving blank cards.
+  - **Switching runtimes (secondary)** - click the runtime selector pill, use the card's `⋯` menu (**Switch to LocalCloud (fallback)** / **Switch to LocalStack (fallback)**), open the Manage sheet's header button, use the menu bar **GCP runtime / AWS runtime** submenus, or run `./emu switch`. Switching stops the old runtime, starts the selected one, preserves its data volume, updates `providers.json` so `env.sh` follows, and prints a banner reminding you to re-source `env.sh` in open terminals. LocalCloud adds its Console button only while it is the active GCP runtime. The switch affordance stays deliberately small and secondary.
+- **Environment** - a single compact strip for Colima VM (specs, Start/Stop) and Docker Engine reachability, without duplicate status badges.
 - **Projects** - saved app links as clickable pills (cloud badge + host URL); **Add link** / **Manage links** opens the Project links sheet.
 - **Terminal** - `New terminal` opens Terminal with `env.sh` loaded; `Copy command` copies the setup line.
-- **Recent activity** - the latest API requests observed on GCP and AWS, newest first.
-- **Footer** - compact keyboard hint, `Selected: <control>` readout, refresh cadence, and "Local only · no billing".
-- **`?`** - opens the keyboard shortcuts overlay.
+- **Recent activity** - the latest API requests observed on GCP and AWS, newest first, in the same flat card style as the rest of the window (no gradient).
+- **Footer** - compact keyboard hint, refresh cadence, and "Local only · no billing".
 
 ### Resource allocation (secondary)
 
@@ -315,7 +324,8 @@ Open it from the header `⋯` menu, the menu bar icon, or press `/` (search read
 
 Each cloud card has a **`⋯` manage menu** (tertiary actions, tucked away from the main status view):
 
-- **Manage `<runtime>`…** / **Change version…** - opens the management sheet for the active provider, showing its runtime/version/image and notes (Floci GCP, Floci, LocalCloud, or LocalStack).
+- **Manage `<runtime>`…** / **Change version…** - opens the management sheet for the active provider, showing its runtime/version/image and notes (Floci GCP, Floci, LocalCloud, or LocalStack). The sheet header also has a quiet **Switch to LocalCloud (fallback)** / **Switch to LocalStack (fallback)** button.
+- **Switch runtime** - the card `⋯` menu and the Manage sheet both expose a direct provider switch; the small runtime selector pill on the card header exposes both runtimes with the current one checked.
 - **Check for updates** - queries Docker Hub for the latest tag and shows a banner (and updates the sheet if open).
 - **Upgrade to latest** - Floci: resolves the newest stable semver tag for `floci/floci` or `floci/floci-gcp`; LocalCloud: `localcloud update` (CLI) + `localcloud start --pull`; LocalStack: resolves the newest Docker Hub tag. All pull first, recreate, verify health, and roll back to the previous image on failure.
 - **Reinstall current image** - pulls the configured image again, recreates the container, verifies health, and rolls back on failure.
@@ -332,7 +342,7 @@ Notes:
 
 ### Recent activity
 
-A bright **Recent activity** card below the main controls shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`).
+A **Recent activity** card below the main controls - flat and visually identical to the other cards, with no gradient - shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`).
 
 - **AWS on Floci** - Floci's container writes every request/response as one HAR-shaped JSON line (`FLOCI_REQUEST_LOG_ENABLED=true`, `/app/data/floci-requests.jsonl`). Cloud Lab reads the newest lines and maps S3 REST paths/queries (CreateBucket, PutObject, GetObject, GetBucketWebsite, DeleteObject, ...), `X-Amz-Target` actions (DynamoDB, SQS, SSM, Secrets Manager, ...), Query-protocol actions (STS, SNS, EC2, IAM, CloudFormation, ...), and Lambda REST paths to provider/service/operation with the real HTTP status. **Security note:** Floci's request log contains request/response bodies including secrets; it lives only in the local Docker volume.
 - **GCP on Floci GCP** - Floci logs every API request at INFO (`Incoming request: POST /google.pubsub.v1.Publisher/CreateTopic`, `/bigquery/v2/...`, `/v1/projects/.../secrets`, `/storage/v1/...`, etc.). Cloud Lab maps those paths to service badges and operation names (`CreateTopic`, `Publish`, `Query`, `CreateSecret`, `UploadObject`, `ListBuckets`, ...); status codes are not present in that log, so rows show operation + time only. The app's own `/_floci/health` polling is filtered out.
@@ -370,7 +380,7 @@ Press **`?`** in the app for the full overlay.
 | `⌘⇧H` | Run Health check |
 | `⌘⇧/` | Toggle shortcuts overlay |
 
-`j`/`k` follows the visual reading order: header, primary actions, each cloud card top to bottom (runtime **Primary/Fallback** pill, `⋯` manage menu, Show services, action row, Logs, Reset), Environment, Projects (link pills, then Manage links), Terminal, then the footer. `h`/`l` moves within the current control row. Pressing `Enter` on a card's runtime pill switches that cloud to the other provider (with the same stop/start flow as the menu); opening the pill with a mouse shows both runtime choices explicitly.
+`j`/`k` follows the visual reading order: header refresh + menu, primary action row (Health check, then Stop Everything), each cloud card top to bottom (runtime selector pill, `⋯` manage menu, Stop, Restart, Logs, Reset), Environment (Colima, Docker), Projects (link pills, then Manage links), Terminal (New terminal, Copy command), then the footer. `h`/`l` moves within the current control row. Pressing `Enter` on a card's runtime selector switches that cloud to the other provider (with the same stop/start flow as the menu); clicking the selector shows both runtime choices with the current one checked, and the card `⋯` menu has an explicit **Switch to LocalCloud/LocalStack** item.
 
 **Resource allocation sheet**
 
@@ -430,6 +440,10 @@ Press **`?`** in the app for the full overlay.
 ## CLI helpers
 
 ```bash
+# Build, install to /Applications, and reopen from anywhere
+./app/install-app.sh
+cloudlab
+
 # Start/stop/status the active providers (Floci primary by default)
 ~/cloud-emulators/emu start
 ~/cloud-emulators/emu stop
@@ -455,6 +469,10 @@ source ~/cloud-emulators/env.sh
 
 # App self-tests (probe, problem scan, resources, keyboard, runtime management)
 ./app/CloudLab.app/Contents/MacOS/CloudLab --selftest
+
+# Floci feature regression tests (logs, request logs, resources, reinstall, reset, etc.)
+python3 floci-feature-test.py
+python3 floci-feature-test.py --include-reset   # destructive: wipes Floci volumes, then recreates
 
 # Python SDK smoke test (see Python SDKs and drop-in compatibility)
 python sdk-smoke-test.py
@@ -491,7 +509,9 @@ python sdk-smoke-test.py
 │   ├── RuntimeProviders.swift   # Floci/LocalCloud + Floci/LocalStack provider model
 │   ├── ActivityFeed.swift       # Floci/LocalStack/LocalCloud request parsers, live card
 │   ├── ProjectLinks.swift       # project link store, Projects strip, manager sheet
+│   ├── Theme.swift              # restrained shared palette, cards, buttons, accent
 │   ├── build-app.sh
+│   ├── install-app.sh           # build + /Applications/Cloud Lab.app + cloudlab launcher
 │   └── make-icon.swift
 ├── config/localcloud.example.yaml
 ├── docs/                        # README screenshots
@@ -501,6 +521,7 @@ python sdk-smoke-test.py
 ├── localstack-run.py            # LocalStack fallback container lifecycle
 ├── localcloud-manage.rb         # LocalCloud fallback upgrade / reinstall / pin
 ├── sdk-smoke-test.py            # real Python SDK checks for the active providers
+├── floci-feature-test.py        # Floci logs/resources/reinstall/reset regression tests
 ├── requirements-sdk.txt         # optional Python SDK packages for the smoke test
 └── (generated, gitignored) resources.json, runtimes.json, providers.json,
     localcloud-catalog.json, projects.json, terminal.command
@@ -538,13 +559,15 @@ Floci and the fallback runtimes change over time; Cloud Lab is built to survive 
 
 | Symptom | Fix |
 | --- | --- |
+| Can't find Cloud Lab after closing the window/app | If the app is still running, click the cloud icon in the menu bar and choose **Open Cloud Lab**. If you quit it, run `./app/install-app.sh` once, then reopen **Cloud Lab** from Launchpad/Applications/Finder or run `cloudlab` in Terminal. **Cloud Lab** is installed at `/Applications/Cloud Lab.app` (or `~/Applications/Cloud Lab.app`). |
+| Spotlight search doesn't show Cloud Lab | Check `mdutil -s /`; if it says "Indexing disabled", Spotlight can't find any app. Re-enable with `sudo mdutil -i on /`, or use Launchpad/Applications/`cloudlab` instead. `./app/install-app.sh` runs `lsregister` and `mdimport` to register the installed app. |
 | "Needs Docker" / Docker unreachable | Start Colima from the card or run `colima start --vz-rosetta --cpu 4 --memory 8 --disk 60`. |
 | Port 4566 already in use when starting AWS | Only one AWS runtime can own `:4566`. Stop the other one (`./emu switch aws floci` or `./emu switch aws localstack`), then start again; `docker ps` shows whether `floci-aws` or `localstack` holds the port. |
 | Port 4588 already in use | Stop the conflicting process or the other Floci instance; `floci-run.py gcp ensure` recreates only the Cloud Lab `floci-gcp` container. |
 | Floci container shows stopped with an error | Open Logs or run `docker logs floci-gcp` / `docker logs floci-aws`; reinstall or pin the previous known-good tag from the `⋯` manage menu. |
 | `env.sh` still points at the old GCP runtime after switching | Re-run `source ~/cloud-emulators/env.sh` (or open a `New terminal`); the script reads `providers.json` each time it is sourced. |
 | Provider switch fails partway | Check the banner/logs sheet. The selection was saved before the stop/start steps; run `./emu switch gcp floci-gcp` (or `localcloud`) to finish or reverse it. |
-| Floci GCP service missing (Spanner, Memorystore, etc.) | Switch GCP to the LocalCloud fallback (`./emu switch gcp localcloud` or the **Primary / Fallback** pill). Spanner, Memorystore, and full Bigtable admin are LocalCloud-only. |
+| Floci GCP service missing (Spanner, Memorystore, etc.) | Switch GCP to the LocalCloud fallback: click the `Floci GCP ▾` runtime selector, use the card `⋯` menu's **Switch to LocalCloud (fallback)**, use the Manage sheet header switch, or run `./emu switch gcp localcloud`. Spanner, Memorystore, and full Bigtable admin are LocalCloud-only. |
 | Floci GCP BigQuery / Cloud Run / GKE / Cloud SQL fails to start | These use Docker-backed sidecars. Confirm the Docker socket is mounted and Docker is reachable; check `docker ps -a` for sidecar containers and Floci logs. |
 | LocalCloud card shows not installed | Install LocalCloud CLI 0.1.16+ from <https://local.cloud/docs/> if you want the LocalCloud fallback, or keep using Floci GCP as primary (`./emu switch gcp floci-gcp`). |
 | LocalCloud card shows stopped with an error | Open Logs; check `localcloud status`; restore the config from the `.cloudlab.bak` backup or run `localcloud doctor`. |

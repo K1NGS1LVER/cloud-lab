@@ -460,11 +460,18 @@ def stop(cloud):
 def reset(cloud):
     cfg = cloud_cfg(cloud)
     remove_container(cloud)
+    listed = docker("ps", "-a", "--format", "{{.ID}} {{.Names}}")
+    if listed.returncode == 0:
+        prefix = cfg["container"] + "-"
+        for line in listed.stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[1].startswith(prefix):
+                docker("rm", "-f", parts[0])
     r = docker("volume", "rm", cfg["volume"])
     if r.returncode != 0 and "no such volume" not in (r.stderr or "").lower():
         print((r.stderr or r.stdout).strip(), file=sys.stderr)
         return 1
-    print(f"{cfg['label']} container and data volume removed.")
+    print(f"{cfg['label']} container, sidecars, and data volume removed.")
     return 0
 
 

@@ -16,13 +16,7 @@ enum ProjectCloud: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    var color: Color {
-        switch self {
-        case .gcp: return Color(red: 0.16, green: 0.45, blue: 0.96)
-        case .aws: return Color(red: 0.93, green: 0.56, blue: 0.12)
-        case .both: return Color(red: 0.55, green: 0.36, blue: 0.94)
-        }
-    }
+    var color: Color { Palette.accent }
 
     func next(_ delta: Int) -> ProjectCloud {
         let all = ProjectCloud.allCases
@@ -330,7 +324,7 @@ struct CloudTag: View {
 struct ProjectsStrip: View {
     @EnvironmentObject var model: AppModel
 
-    private let accent = Color(red: 0.18, green: 0.62, blue: 0.52)
+    private let accent = Palette.accent
 
     var body: some View {
         HStack(spacing: 14) {
@@ -427,7 +421,7 @@ struct ProjectLinksSheet: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            IconBadge(systemName: "link", color: Color(red: 0.18, green: 0.62, blue: 0.52))
+            IconBadge(systemName: "link", color: Palette.accent)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Project links")
                     .font(.system(size: 16, weight: .semibold))
@@ -525,13 +519,13 @@ struct ProjectLinksSheet: View {
             if let error = state.errorMessage {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Palette.alert)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let status = state.statusMessage {
                 Label(status, systemImage: "checkmark.circle.fill")
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Palette.accent)
             }
 
             HStack(spacing: 10) {
@@ -586,7 +580,7 @@ struct ProjectLinksSheet: View {
                     if editing {
                         Text("▏")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(Palette.accent)
                     }
                 }
                 Spacer(minLength: 0)
@@ -597,7 +591,7 @@ struct ProjectLinksSheet: View {
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(selected || editing ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: selected || editing ? 2 : 1)
+                    .strokeBorder(selected || editing ? Palette.accent : Color.primary.opacity(0.12), lineWidth: selected || editing ? 2 : 1)
             )
             .contentShape(Rectangle())
             .onTapGesture {
@@ -645,7 +639,7 @@ struct ProjectLinksSheet: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.03)))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.07), lineWidth: selected ? 2 : 1)
+                .strokeBorder(selected ? Palette.accent : Color.primary.opacity(0.07), lineWidth: selected ? 2 : 1)
         )
         .vimFocusRing(selected, radius: 10)
     }
@@ -658,7 +652,7 @@ struct ProjectLinksSheet: View {
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 8)
             Text("Selected: \(state.selectedLabel)")
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(Palette.accent)
                 .lineLimit(1)
         }
         .font(.system(size: 10, weight: .medium))
@@ -697,7 +691,7 @@ struct ProjectLinkRow: View {
             Button(action: onOpen) {
                 Image(systemName: "arrow.up.right.square")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Palette.accent)
             }
             .buttonStyle(.plain)
             .help("Open \(link.url)")
@@ -705,11 +699,11 @@ struct ProjectLinkRow: View {
         .padding(9)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(selected ? Color.accentColor.opacity(0.13) : Color.primary.opacity(0.035))
+                .fill(selected ? Palette.accent.opacity(0.13) : Color.primary.opacity(0.035))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(selected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.07), lineWidth: 1)
+                .strokeBorder(selected ? Palette.accent.opacity(0.45) : Color.primary.opacity(0.07), lineWidth: 1)
         )
         .vimFocusRing(keyboardSelected)
     }

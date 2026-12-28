@@ -58,7 +58,7 @@ private struct KeyboardTargetModifier: ViewModifier {
             .focusEffectDisabled()
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                    .strokeBorder(Palette.accent, lineWidth: 2.5)
                     .padding(-3)
                     .opacity(model.keyboardSelected == id ? 1 : 0)
                     .allowsHitTesting(false)
@@ -81,7 +81,7 @@ extension View {
         focusEffectDisabled()
             .overlay(
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 2.5)
+                    .strokeBorder(Palette.accent, lineWidth: 2.5)
                     .padding(-3)
                     .opacity(selected ? 1 : 0)
                     .allowsHitTesting(false)
@@ -141,7 +141,7 @@ struct KeyboardHelpCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                IconBadge(systemName: "keyboard.fill", color: .accentColor)
+                IconBadge(systemName: "keyboard.fill", color: Palette.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Keyboard shortcuts")
                         .font(.system(size: 16, weight: .semibold))

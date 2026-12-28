@@ -356,7 +356,7 @@ struct RuntimeManagementSheet: View {
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 8)
                 Text("Selected: \(state.selectedLabel)")
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Palette.accent)
                     .lineLimit(1)
             }
             .font(.system(size: 10, weight: .medium))
@@ -369,7 +369,7 @@ struct RuntimeManagementSheet: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            IconBadge(systemName: "wrench.and.screwdriver.fill", color: .accentColor)
+            IconBadge(systemName: "wrench.and.screwdriver.fill", color: Palette.accent)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Manage \(runtimeName)")
                     .font(.system(size: 16, weight: .semibold))
@@ -378,8 +378,19 @@ struct RuntimeManagementSheet: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            Button {
+                model.closeRuntimeManagement()
+                model.switchRuntime(for: cloud)
+            } label: {
+                Label(model.runtimeSwitchLabel(for: cloud), systemImage: "arrow.left.arrow.right")
+            }
+            .buttonStyle(.bordered)
+            .disabled(model.busy)
+            .focusEffectDisabled()
+            .help("Stop this runtime and start the other provider for this cloud")
             Button("Close") { trigger("close") }
                 .buttonStyle(.bordered)
+                .focusEffectDisabled()
                 .vimFocusRing(state.selectedControl == "close")
         }
         .padding(16)
@@ -467,7 +478,7 @@ struct RuntimeManagementSheet: View {
             if let message = state.checkMessage {
                 Label(message, systemImage: state.checkFailed ? "exclamationmark.triangle.fill" : "info.circle.fill")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(state.checkFailed ? Color.red : Color.secondary)
+                    .foregroundStyle(state.checkFailed ? Palette.alert : Color.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -503,7 +514,7 @@ struct RuntimeManagementSheet: View {
                         if state.editingVersion {
                             Text("▏")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(Palette.accent)
                         }
                     }
                     Spacer(minLength: 0)
@@ -514,7 +525,7 @@ struct RuntimeManagementSheet: View {
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(state.selectedControl == "version" ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: state.selectedControl == "version" ? 2 : 1)
+                        .strokeBorder(state.selectedControl == "version" ? Palette.accent : Color.primary.opacity(0.12), lineWidth: state.selectedControl == "version" ? 2 : 1)
                 )
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -607,6 +618,13 @@ struct RuntimeManageMenu: View {
                 Label("Change version…", systemImage: "tag")
             }
             .disabled(model.busy)
+            Divider()
+            Button {
+                model.switchRuntime(for: cloud)
+            } label: {
+                Label(model.runtimeSwitchLabel(for: cloud), systemImage: "arrow.left.arrow.right")
+            }
+            .disabled(model.busy)
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 13, weight: .semibold))
@@ -653,24 +671,26 @@ struct RuntimeProviderMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
-                Text(role)
-                    .font(.system(size: 10, weight: .semibold))
+            HStack(spacing: 4) {
+                Text(current)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 8, weight: .bold))
             }
-            .foregroundStyle(role == "Primary" ? Color.accentColor : Color.secondary)
-            .padding(.horizontal, 7)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Capsule().fill((role == "Primary" ? Color.accentColor : Color.secondary).opacity(0.12)))
+            .background(Capsule().fill(Palette.mutedFill))
+            .overlay(Capsule().strokeBorder(Palette.border, lineWidth: 1))
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .focusEffectDisabled()
         .fixedSize()
         .disabled(model.busy)
-        .help("Switch \(cloud.label) runtime (currently \(current))")
-        .accessibilityLabel("Switch \(cloud.label) runtime, currently \(current)")
+        .help("\(role) runtime: \(current) · click to switch")
+        .accessibilityLabel("Switch \(cloud.label) runtime, currently \(current), \(role)")
     }
 }
 

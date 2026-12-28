@@ -1076,7 +1076,7 @@ struct RecentActivityCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
-                IconBadge(systemName: "bolt.fill", color: .accentColor, size: 38)
+                IconBadge(systemName: "bolt.fill", color: Palette.accent, size: 36)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Recent activity")
                         .font(.system(size: 15, weight: .semibold))
@@ -1096,22 +1096,7 @@ struct RecentActivityCard: View {
                 ActivityColumn(cloud: .aws, providerName: model.aws.provider.displayName, events: model.recentActivities(for: .aws, limit: 4))
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [Color.accentColor.opacity(0.18), Color.orange.opacity(0.09)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.32), lineWidth: 1)
-        )
+        .cardStyle(padding: 16)
     }
 }
 
@@ -1120,9 +1105,7 @@ struct ActivityColumn: View {
     let providerName: String
     let events: [ActivityEvent]
 
-    private var accent: Color {
-        cloud == .gcp ? Color(red: 0.16, green: 0.45, blue: 0.96) : Color(red: 0.93, green: 0.56, blue: 0.12)
-    }
+    private var accent: Color { Palette.accent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -1170,7 +1153,7 @@ struct ActivityRow: View {
             if let status = event.statusText {
                 Text(status)
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(event.failed ? Color.red : Color.green)
+                    .foregroundStyle(event.failed ? Palette.alert : Palette.neutral)
                     .fixedSize()
             }
             Spacer(minLength: 4)
