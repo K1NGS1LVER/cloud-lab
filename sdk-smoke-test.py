@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Smoke-test real Python SDK calls against LocalCloud (GCP) and LocalStack (AWS).
+"""Smoke-test real Python SDK calls against the active GCP/AWS emulators.
+
+Defaults follow provider selection in env.sh: Floci GCP + Floci (primary)
+or LocalCloud + LocalStack (fallback). AWS uses boto3; GCP uses google-cloud-*.
 
 Usage:
     source ~/cloud-emulators/env.sh
@@ -24,7 +27,15 @@ import uuid
 import zipfile
 
 PREFIX = "sdk-" + uuid.uuid4().hex[:8]
-GATEWAY = os.environ.get("LOCALCLOUD_GATEWAY", "http://127.0.0.1:5380").rstrip("/")
+GCP_PROVIDER = os.environ.get("CLOUDLAB_GCP_PROVIDER") or (
+    "floci-gcp" if os.environ.get("GOOGLE_CLOUD_PROJECT") == "floci-local" else "localcloud"
+)
+AWS_PROVIDER = os.environ.get("CLOUDLAB_AWS_PROVIDER") or "floci"
+GATEWAY = (
+    os.environ.get("LOCALCLOUD_GATEWAY")
+    or os.environ.get("BIGQUERY_EMULATOR_HOST")
+    or ("http://127.0.0.1:4588" if GCP_PROVIDER == "floci-gcp" else "http://127.0.0.1:5380")
+).rstrip("/")
 
 
 class TestTimeout(TimeoutError):
@@ -571,19 +582,22 @@ def aws_lambda():
             pass
 
 
-GCP_TESTS = [
+GCP_COMMON_TESTS = [
     ("gcp storage", gcp_storage, 45),
     ("gcp bigquery", gcp_bigquery, 45),
     ("gcp pubsub", gcp_pubsub, 45),
     ("gcp firestore", gcp_firestore, 45),
-    ("gcp spanner", gcp_spanner, 90),
-    ("gcp bigtable", gcp_bigtable, 90),
     ("gcp secretmanager", gcp_secretmanager, 45),
     ("gcp kms", gcp_kms, 45),
     ("gcp cloudtasks", gcp_tasks, 45),
     ("gcp cloudscheduler", gcp_scheduler, 45),
+]
+GCP_LOCALCLOUD_ONLY_TESTS = [
+    ("gcp spanner", gcp_spanner, 90),
+    ("gcp bigtable", gcp_bigtable, 90),
     ("gcp memorystore (redis)", gcp_memorystore, 30),
 ]
+GCP_TESTS = GCP_COMMON_TESTS + ([] if GCP_PROVIDER == "floci-gcp" else GCP_LOCALCLOUD_ONLY_TESTS)
 
 AWS_TESTS = [
     ("aws sts", aws_sts, 30),
@@ -603,8 +617,8 @@ AWS_TESTS = [
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--gcp-only", action="store_true", help="run only LocalCloud GCP tests")
-    group.add_argument("--aws-only", action="store_true", help="run only LocalStack AWS tests")
+    group.add_argument("--gcp-only", action="store_true", help="run only GCP emulator tests")
+    group.add_argument("--aws-only", action="store_true", help="run only AWS emulator tests")
     parser.add_argument("--skip-lambda", action="store_true", help="skip the slow Lambda warm-up test")
     args = parser.parse_args()
 
@@ -618,19 +632,23 @@ def main():
         print("Missing AWS environment. Run: source ~/cloud-emulators/env.sh", file=sys.stderr)
         return 2
 
+    gcp_name = "Floci GCP" if GCP_PROVIDER == "floci-gcp" else "LocalCloud"
+    aws_name = "Floci" if AWS_PROVIDER == "floci" else "LocalStack"
     print(f"Cloud Lab SDK smoke test (prefix: {PREFIX})", flush=True)
-    print(f"Gateway: {GATEWAY} | AWS: {os.environ.get('AWS_ENDPOINT_URL', 'not set')}", flush=True)
+    print(f"Providers: GCP={gcp_name} ({GATEWAY}) | AWS={aws_name} ({os.environ.get('AWS_ENDPOINT_URL', 'not set')})", flush=True)
 
     passed = failed = 0
     if do_gcp:
-        print("\n--- GCP (LocalCloud) ---", flush=True)
+        print(f"\n--- GCP ({gcp_name}) ---", flush=True)
         for name, fn, limit in GCP_TESTS:
             if run_test(name, fn, limit):
                 passed += 1
             else:
                 failed += 1
+        if GCP_PROVIDER == "floci-gcp":
+            print("SKIP  gcp spanner / bigtable / memorystore (not in Floci GCP; available via LocalCloud fallback)", flush=True)
     if do_aws:
-        print("\n--- AWS (LocalStack) ---", flush=True)
+        print(f"\n--- AWS ({aws_name}) ---", flush=True)
         for name, fn, limit in AWS_TESTS:
             if name == "aws lambda" and args.skip_lambda:
                 print("SKIP  aws lambda (--skip-lambda)", flush=True)

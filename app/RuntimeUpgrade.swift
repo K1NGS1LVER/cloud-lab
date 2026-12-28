@@ -16,8 +16,12 @@ struct RuntimeInspection {
 enum RuntimeRegistry {
     static let localStackRepo = "localstack/localstack"
     static let localCloudRepo = "agentcloud/localcloud"
+    static let flociAWSRepo = "floci/floci"
+    static let flociGCPRepo = "floci/floci-gcp"
     static let defaultLocalStackImage = "localstack/localstack:4.14.0"
     static let defaultLocalCloudImage = "agentcloud/localcloud:lite"
+    static let defaultFlociAWSImage = "floci/floci:2.7.0"
+    static let defaultFlociGCPImage = "floci/floci-gcp:0.16.0"
 
     static func tagSuffix(_ image: String) -> String {
         if let idx = image.lastIndex(of: ":") {
@@ -43,6 +47,29 @@ enum RuntimeRegistry {
 
     static func normalizeLocalCloudImage(_ raw: String) -> String? {
         normalize(raw, repo: localCloudRepo)
+    }
+
+    static func normalizeFlociImage(_ raw: String, repo: String) -> String? {
+        normalize(raw, repo: repo)
+    }
+
+    static func latestFlociTag(repo: String, env: [String: String]) -> RuntimeLookupResult {
+        guard let data = fetchTags(repo: repo, env: env) else {
+            return .failure("Could not reach Docker Hub")
+        }
+        return parseFlociLatest(data)
+    }
+
+    static func parseFlociLatest(_ data: Data) -> RuntimeLookupResult {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let results = obj["results"] as? [[String: Any]] else {
+            return .failure("Unexpected Docker Hub response")
+        }
+        let names = results.compactMap { $0["name"] as? String }
+        for name in names where name.range(of: #"^v?\d+\.\d+\.\d+$"#, options: .regularExpression) != nil {
+            return .success(name)
+        }
+        return .failure("No stable Floci tag found on Docker Hub")
     }
 
     static func baseVersion(_ value: String) -> String? {
@@ -129,7 +156,26 @@ enum RuntimeRegistry {
 
 enum RuntimeInspector {
     static func inspect(_ cloud: CloudKind, env: [String: String], snapshot: Snapshot?) -> RuntimeInspection {
-        if cloud == .gcp {
+        let config = ProviderStore.load()
+        switch cloud {
+        case .gcp:
+            if config.gcp == .floci {
+                var image = ""
+                let ir = Shell.run("docker", ["inspect", "floci-gcp", "--format", "{{.Config.Image}}"], timeout: 8, env: env)
+                if ir.ok { image = ir.out.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if image.isEmpty { image = config.flociGcpImage.isEmpty ? RuntimeRegistry.defaultFlociGCPImage : config.flociGcpImage }
+                var version = ""
+                if snapshot?.gcp.state == .running || portOpen(4588) {
+                    let hr = Shell.run("curl", ["-fsS", "--max-time", "2", "http://127.0.0.1:4588/_floci/info"], timeout: 4, env: env)
+                    if hr.ok, let data = hr.out.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let v = obj["version"] as? String, !v.isEmpty {
+                        version = v
+                    }
+                }
+                if version.isEmpty { version = RuntimeRegistry.tagSuffix(image) }
+                return RuntimeInspection(image: image, containerVersion: version, cliVersion: "")
+            }
             var cli = snapshot?.gcp.version ?? ""
             if cli.isEmpty {
                 let r = Shell.run("localcloud", ["--version"], timeout: 8, env: env)
@@ -149,9 +195,26 @@ enum RuntimeInspector {
             }
             if version.isEmpty { version = RuntimeRegistry.tagSuffix(image) }
             return RuntimeInspection(image: image, containerVersion: version, cliVersion: cli)
-        } else {
+        case .aws:
+            if config.aws == .floci {
+                var image = ""
+                let ir = Shell.run("docker", ["inspect", "floci-aws", "--format", "{{.Config.Image}}"], timeout: 8, env: env)
+                if ir.ok { image = ir.out.trimmingCharacters(in: .whitespacesAndNewlines) }
+                if image.isEmpty { image = config.flociAwsImage.isEmpty ? RuntimeRegistry.defaultFlociAWSImage : config.flociAwsImage }
+                var version = ""
+                if snapshot?.aws.state == .running || portOpen(4566) {
+                    let hr = Shell.run("curl", ["-fsS", "--max-time", "2", "http://127.0.0.1:4566/_floci/info"], timeout: 4, env: env)
+                    if hr.ok, let data = hr.out.data(using: .utf8),
+                       let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let v = obj["version"] as? String, !v.isEmpty {
+                        version = v
+                    }
+                }
+                if version.isEmpty { version = RuntimeRegistry.tagSuffix(image) }
+                return RuntimeInspection(image: image, containerVersion: version, cliVersion: "")
+            }
             var image = ""
-            let ir = Shell.run("docker", ["inspect", "localstack", "--format", "{{.Config.Image}}"], timeout: 8, env: env)
+            let ir = Shell.run("docker", ["inspect", "localstack", "--format", "{{.Config.Image}}"], timeout: 10, env: env)
             if ir.ok { image = ir.out.trimmingCharacters(in: .whitespacesAndNewlines) }
             if image.isEmpty { image = snapshot?.aws.image ?? RuntimeRegistry.defaultLocalStackImage }
             return RuntimeInspection(image: image, containerVersion: RuntimeRegistry.tagSuffix(image), cliVersion: "")
@@ -161,6 +224,8 @@ enum RuntimeInspector {
 
 final class RuntimeManageState: ObservableObject {
     @Published var cloud: CloudKind = .gcp
+    @Published var providerKey = "floci"
+    @Published var runtimeName = "Floci GCP"
     @Published var currentImage = ""
     @Published var currentVersion = ""
     @Published var cliVersion = ""
@@ -175,8 +240,12 @@ final class RuntimeManageState: ObservableObject {
     static let controlOrder = ["close", "check", "version", "apply", "upgrade", "reinstall"]
     static let controlRows = [["version", "apply"], ["upgrade", "reinstall"]]
 
-    func prepare(for cloud: CloudKind) {
+    func prepare(for cloud: CloudKind, providerKey: String = "floci", runtimeName: String = "") {
         self.cloud = cloud
+        self.providerKey = providerKey
+        self.runtimeName = runtimeName.isEmpty
+            ? (cloud == .gcp ? "Floci GCP" : "Floci")
+            : runtimeName
         currentImage = ""
         currentVersion = ""
         cliVersion = ""
@@ -262,7 +331,8 @@ struct RuntimeManagementSheet: View {
     @EnvironmentObject var state: RuntimeManageState
 
     private var cloud: CloudKind { state.cloud }
-    private var runtimeName: String { cloud.runtimeName }
+    private var runtimeName: String { state.runtimeName }
+    private var providerKey: String { state.providerKey }
     private var isLite: Bool { state.currentImage.lowercased().contains("lite") }
 
     var body: some View {
@@ -317,16 +387,26 @@ struct RuntimeManagementSheet: View {
 
     private var infoCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if cloud == .gcp {
+            if providerKey == "localcloud" {
                 infoRow("CLI", state.cliVersion.isEmpty ? "Checking…" : state.cliVersion)
                 infoRow("Container", state.currentVersion.isEmpty ? "Checking…" : state.currentVersion)
                 infoRow("Channel", isLite ? "Lite" : "Full")
                 infoRow("Image", state.currentImage.isEmpty ? "Checking…" : state.currentImage)
                 note("LocalCloud ships all 23 GCP services in one image, so upgrading or reinstalling updates them together. Your data volume is kept.")
+            } else if providerKey == "floci-gcp" {
+                infoRow("Version", state.currentVersion.isEmpty ? "Checking…" : state.currentVersion)
+                infoRow("Runtime", "Floci GCP · MIT · no auth token")
+                infoRow("Image", state.currentImage.isEmpty ? "Checking…" : state.currentImage)
+                note("Floci GCP serves 28 GCP services on :4588, including Cloud Run, GKE, Cloud SQL, BigQuery, Pub/Sub, Firestore, GCS, Secret Manager, and more. Data lives in the floci_gcp_data volume; upgrading or reinstalling keeps it.")
+            } else if providerKey == "floci" {
+                infoRow("Version", state.currentVersion.isEmpty ? "Checking…" : state.currentVersion)
+                infoRow("Runtime", "Floci · MIT · no auth token")
+                infoRow("Image", state.currentImage.isEmpty ? "Checking…" : state.currentImage)
+                note("Floci ships 139 AWS services in one container on :4566, including S3, DynamoDB, Lambda, RDS, ECS, EKS, Cognito, CloudFront, Athena, Glue, and Bedrock. Data lives in the floci_aws_data volume.")
             } else {
                 infoRow("Version", state.currentVersion.isEmpty ? "Checking…" : state.currentVersion)
                 infoRow("Image", state.currentImage.isEmpty ? "Checking…" : state.currentImage)
-                note("LocalStack ships all 35 AWS services in one image. Newer LocalStack images may require a LocalStack auth token; a failed upgrade rolls back to the previous image automatically.")
+                note("LocalStack Community ships 35 AWS services in one image. Newer LocalStack images may require a LocalStack auth token; a failed upgrade rolls back to the previous image automatically.")
             }
         }
         .padding(12)
@@ -394,10 +474,16 @@ struct RuntimeManagementSheet: View {
     }
 
     private var examples: String {
-        if cloud == .gcp {
+        switch providerKey {
+        case "localcloud":
             return "Examples: \(RuntimeRegistry.defaultLocalCloudImage.split(separator: ":").last ?? "lite"), 0.1.20-lite, 0.1.20, latest. Pulls the image, restarts LocalCloud, and rolls back if it fails."
+        case "floci-gcp":
+            return "Examples: 0.16.0, latest, 0.14.0. Pulls floci/floci-gcp, recreates Floci GCP, keeps its data volume, and rolls back if it fails."
+        case "floci":
+            return "Examples: 2.7.0, latest, 2.6.0. Pulls floci/floci, recreates Floci, keeps its data volume, and rolls back if it fails."
+        default:
+            return "Examples: 4.14.0, latest, 4.13.0. Pulls the image, recreates LocalStack, and rolls back if it fails."
         }
-        return "Examples: 4.14.0, latest, 4.13.0. Pulls the image, recreates LocalStack, and rolls back if it fails."
     }
 
     private var versionBox: some View {
@@ -489,11 +575,12 @@ struct RuntimeManageMenu: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
+        let name = model.runtimeDisplayName(for: cloud)
         Menu {
             Button {
                 model.openRuntimeManagement(cloud)
             } label: {
-                Label("Manage \(cloud.runtimeName)…", systemImage: "wrench.and.screwdriver")
+                Label("Manage \(name)…", systemImage: "wrench.and.screwdriver")
             }
             Divider()
             Button {
@@ -529,8 +616,61 @@ struct RuntimeManageMenu: View {
         .menuIndicator(.hidden)
         .focusEffectDisabled()
         .fixedSize()
-        .help("Manage \(cloud.runtimeName): updates, reinstall, version")
-        .accessibilityLabel("Manage \(cloud.runtimeName)")
+        .help("Manage \(name): updates, reinstall, version")
+        .accessibilityLabel("Manage \(name)")
+    }
+}
+
+struct RuntimeProviderMenu: View {
+    let cloud: CloudKind
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let role = model.runtimeRole(for: cloud)
+        let current = model.runtimeDisplayName(for: cloud)
+        Menu {
+            if cloud == .gcp {
+                Button {
+                    model.switchGCPProvider(.floci)
+                } label: {
+                    Label("Floci GCP · Primary", systemImage: model.gcpProvider == .floci ? "checkmark.circle.fill" : "circle")
+                }
+                Button {
+                    model.switchGCPProvider(.localCloud)
+                } label: {
+                    Label("LocalCloud · Fallback", systemImage: model.gcpProvider == .localCloud ? "checkmark.circle.fill" : "circle")
+                }
+            } else {
+                Button {
+                    model.switchAWSProvider(.floci)
+                } label: {
+                    Label("Floci · Primary", systemImage: model.awsProvider == .floci ? "checkmark.circle.fill" : "circle")
+                }
+                Button {
+                    model.switchAWSProvider(.localStack)
+                } label: {
+                    Label("LocalStack · Fallback", systemImage: model.awsProvider == .localStack ? "checkmark.circle.fill" : "circle")
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(role)
+                    .font(.system(size: 10, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(role == "Primary" ? Color.accentColor : Color.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Capsule().fill((role == "Primary" ? Color.accentColor : Color.secondary).opacity(0.12)))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .focusEffectDisabled()
+        .fixedSize()
+        .disabled(model.busy)
+        .help("Switch \(cloud.label) runtime (currently \(current))")
+        .accessibilityLabel("Switch \(cloud.label) runtime, currently \(current)")
     }
 }
 
@@ -591,5 +731,15 @@ func runtimeUpgradeSelfTest() -> Bool {
     let cloudJSON = #"{"results":[{"name":"0.1.20-lite-arm64"},{"name":"0.1.20"},{"name":"lite"},{"name":"0.1.20-lite"},{"name":"ci"}]}"#.data(using: .utf8)!
     guard case .success(let liteLatest) = RuntimeRegistry.parseLocalCloudLatest(cloudJSON, lite: true), liteLatest == "0.1.20-lite" else { return false }
     guard case .success(let fullLatest) = RuntimeRegistry.parseLocalCloudLatest(cloudJSON, lite: false), fullLatest == "0.1.20" else { return false }
+
+    guard RuntimeRegistry.normalizeFlociImage("2.7.0", repo: RuntimeRegistry.flociAWSRepo) == "floci/floci:2.7.0",
+          RuntimeRegistry.normalizeFlociImage("latest", repo: RuntimeRegistry.flociAWSRepo) == "floci/floci:latest",
+          RuntimeRegistry.normalizeFlociImage("0.16.0", repo: RuntimeRegistry.flociGCPRepo) == "floci/floci-gcp:0.16.0",
+          RuntimeRegistry.normalizeFlociImage("floci/floci-gcp", repo: RuntimeRegistry.flociGCPRepo) == "floci/floci-gcp:latest",
+          RuntimeRegistry.normalizeFlociImage("  ", repo: RuntimeRegistry.flociAWSRepo) == nil else { return false }
+    let flociJSON = #"{"results":[{"name":"nightly-12272026"},{"name":"latest-compat"},{"name":"2.7.0"},{"name":"2.6.0"}]}"#.data(using: .utf8)!
+    guard case .success(let flociLatest) = RuntimeRegistry.parseFlociLatest(flociJSON), flociLatest == "2.7.0" else { return false }
+    let flociGcpJSON = #"{"results":[{"name":"nightly"},{"name":"latest"},{"name":"0.16.0"},{"name":"0.15.0"}]}"#.data(using: .utf8)!
+    guard case .success(let flociGcpLatest) = RuntimeRegistry.parseFlociLatest(flociGcpJSON), flociGcpLatest == "0.16.0" else { return false }
     return true
 }

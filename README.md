@@ -4,16 +4,25 @@
 [![Swift](https://img.shields.io/badge/Swift-5.9%2B-orange?logo=swift&logoColor=white)](#requirements-and-dependencies)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-blue)](#architecture)
 [![Electron](https://img.shields.io/badge/Electron-none-success)](#architecture)
-[![GCP](https://img.shields.io/badge/GCP-LocalCloud-4285F4?logo=googlecloud&logoColor=white)](#what-it-runs)
-[![AWS](https://img.shields.io/badge/AWS-LocalStack-FF9900?logo=amazonaws&logoColor=white)](#what-it-runs)
+[![GCP](https://img.shields.io/badge/GCP-Floci%20GCP%20%2F%20LocalCloud-4285F4?logo=googlecloud&logoColor=white)](#what-it-runs)
+[![AWS](https://img.shields.io/badge/AWS-Floci%20%2F%20LocalStack-FF9900?logo=amazonaws&logoColor=white)](#what-it-runs)
+[![Floci](https://img.shields.io/badge/Floci-MIT%20%C2%B7%20no%20auth%20token-success)](https://github.com/floci-io/floci)
 [![Docker](https://img.shields.io/badge/Docker-Colima-2496ED?logo=docker&logoColor=white)](#requirements-and-dependencies)
 
-A native macOS control room for a local AWS + GCP lab - no cloud accounts, no billing.
-Cloud Lab sits on top of [LocalCloud](https://local.cloud/docs/) (23 GCP services in one container)
-and [LocalStack](https://docs.localstack.cloud/) Community (35 AWS services in one container) running inside a Colima Docker VM.
+A native macOS control room for a local AWS + GCP lab - no cloud accounts, no auth tokens, no billing.
+Cloud Lab makes **[Floci](https://github.com/floci-io/floci)** its primary runtime: `floci/floci` for AWS
+(139 services on `:4566`) and `floci/floci-gcp` for GCP (28 services on `:4588`), both MIT-licensed with no
+account or token required. Both run as Docker containers inside a Colima VM, and Cloud Lab supplies the unified
+UI that the Floci emulators do not ship themselves.
 
-It gives you live status, start/stop/restart controls, health checks, logs, per-service memory budgets,
-Vim-style keyboard navigation, and upgrade/reinstall/version management for each runtime - all without Electron.
+The previous runtimes remain built in as selectable fallbacks: [LocalCloud](https://local.cloud/docs/)
+(23 GCP services, including Spanner/Bigtable/Memorystore) and [LocalStack](https://docs.localstack.cloud/)
+Community (35 AWS services). Switch providers per cloud from the **Primary / Fallback** pill on each card
+or with `./emu switch`.
+
+It gives you live status, provider switching, start/stop/restart controls, health checks, logs, per-service
+memory budgets, a recent-activity feed, project links, Vim-style keyboard navigation, and upgrade/reinstall/version
+management for each runtime - all without Electron.
 
 ![Cloud Lab main window](docs/cloudlab-main.png)
 
@@ -46,35 +55,51 @@ Vim-style keyboard navigation, and upgrade/reinstall/version management for each
 
 ## What it runs
 
-| Runtime | Image | Services | Local endpoint |
-| --- | --- | --- | --- |
-| **GCP - LocalCloud** | `agentcloud/localcloud:lite` (CLI 0.1.16+) | 23 Google Cloud emulators: Cloud Storage, Pub/Sub, Firestore, Bigtable, Spanner, BigQuery, Cloud SQL, Memorystore (Redis/Valkey), Cloud Functions, Dataproc, AlloyDB, Cloud Tasks, Cloud Scheduler, Workflows, KMS, Secret Manager, Cloud IAM, Cloud Resource Manager, Service Usage, Cloud Billing, Logging, Monitoring, Sheets | `http://127.0.0.1:5380` (console + gateway) |
-| **AWS - LocalStack** | `localstack/localstack:4.14.0` | 35 AWS services: S3, DynamoDB, SQS, SNS, Lambda, IAM, EC2, CloudFormation, KMS, Secrets Manager, CloudWatch, Logs, EventBridge, Kinesis, OpenSearch, Redshift, Step Functions, and more | `http://127.0.0.1:4566` |
+Cloud Lab has two runtimes per cloud: **Floci is primary** (MIT, no account or auth token) and LocalCloud/LocalStack are fallbacks.
 
-Both runtimes are Docker containers inside a single Colima VM. Cloud Lab drives the same CLIs you would use
-by hand (`colima`, `docker`, `localcloud`), so anything it does can be reproduced from a terminal.
+| Role | Cloud / runtime | Image | Services | Local endpoint |
+| --- | --- | --- | --- | --- |
+| **Primary** | **GCP - Floci GCP** | `floci/floci-gcp:0.16.0` | 28 GCP services: Cloud Storage, Pub/Sub, Firestore, Datastore, BigQuery, Cloud SQL, Cloud Run, GKE, Cloud Functions, Cloud Tasks, Cloud Scheduler, Secret Manager, Cloud KMS, IAM, IAM Credentials, STS, Cloud Logging, Cloud Monitoring, Cloud DNS, Eventarc, Managed Kafka, Compute Engine control plane, Firebase Auth, Resource Manager, Service Usage, Cloud Billing, Billing Budgets, Cloud FTP, Bigtable (partial) | `http://127.0.0.1:4588` (single port for gRPC + REST) |
+| **Primary** | **AWS - Floci** | `floci/floci:2.7.0` | 139 AWS services including S3, DynamoDB, SQS, SNS, Lambda, IAM, EC2, ECS, EKS, ECR, RDS, ElastiCache, API Gateway (REST + v2), Cognito, CloudFormation, EventBridge, KMS, Secrets Manager, SSM, CloudFront, Step Functions, Athena, Glue, Bedrock, OpenSearch, Redshift, MSK, and more | `http://127.0.0.1:4566` |
+| **Fallback** | GCP - LocalCloud | `agentcloud/localcloud:lite` (CLI 0.1.16+) | 23 Google Cloud emulators, adding Spanner, Bigtable admin, Memorystore (Redis/Valkey), AlloyDB, Dataproc, Workflows, and Sheets alongside GCS/PubSub/Firestore/BigQuery/etc | `http://127.0.0.1:5380` (console + gateway) |
+| **Fallback** | AWS - LocalStack | `localstack/localstack:4.14.0` | 35 AWS services: S3, DynamoDB, SQS, SNS, Lambda, IAM, EC2, CloudFormation, KMS, Secrets Manager, CloudWatch, Logs, EventBridge, Kinesis, OpenSearch, Redshift, Step Functions, and more | `http://127.0.0.1:4566` (not simultaneous with Floci) |
+
+Floci is a **family** of per-cloud emulators rather than one all-in-one container: `floci/floci` (AWS, `:4566`),
+`floci/floci-gcp` (GCP, `:4588`), plus separate Azure and OCI emulators outside this app. Cloud Lab presents them as
+one AWS card and one GCP card. Both active runtimes are Docker containers inside a single Colima VM; only one AWS
+runtime can use `:4566` at a time, so switching stops the previous AWS provider first. The GCP runtimes use different
+ports, but Cloud Lab still switches between them to keep `env.sh` unambiguous and memory use predictable.
+
+Cloud Lab drives the same containers and helpers you would use by hand (`colima`, `docker`, `floci-run.py`,
+`localcloud`, `localstack-run.py`), and adds the integrated UI and request/activity view that Floci's raw containers
+do not provide.
 
 ## Features
 
-- **Live status** - Colima VM specs, Docker Engine reachability, LocalCloud readiness and 23-service count, LocalStack health and available services. Refreshes every 2.5 s silently in the background: routine checks never show spinners, disable controls, or flash the UI, and only real problems raise a banner.
-- **Focused hierarchy** - one state-aware primary action row (Start Everything or Stop Everything, plus Health check), two cloud runtime cards with services collapsed behind **Show services**, a compact Environment strip (Colima + Docker), and a Terminal strip. Cloud cards scale with the window height and lead with large service-count metrics (23 services ready / 35 services available), keeping the whole window full without crowding it.
-- **One-click controls** - Start/Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Console / Logs.
-- **Health check** - real end-to-end requests against GCP (GCS, Pub/Sub, Spanner, BigQuery) and AWS (STS, S3, DynamoDB, SQS), with a PASS/FAIL/SKIP report you can copy.
+- **Live status** - Colima VM specs, Docker Engine reachability, and active-provider health: Floci GCP / LocalCloud for GCP and Floci / LocalStack for AWS, with the active provider's service count (28 / 139 on Floci, 23 / 35 on the fallbacks). Refreshes every 2.5 s silently in the background: routine checks never show spinners, disable controls, or flash the UI, and only real problems raise a banner.
+- **Floci primary, fallbacks selectable** - each cloud card has a **Primary / Fallback** pill: Floci GCP + Floci are primary; LocalCloud + LocalStack are one click (or `./emu switch`) away. Switching stops the old runtime, starts the selected one, preserves its data volume, and updates `providers.json` so `env.sh` follows.
+- **Focused hierarchy** - one state-aware primary action row (Start Everything or Stop Everything, plus Health check), two cloud runtime cards with services collapsed behind **Show services**, a compact Environment strip (Colima + Docker), a Projects strip, a Terminal strip, and the Recent activity feed. Cloud cards scale with the window height and lead with large service-count metrics, keeping the whole window full without crowding it.
+- **One-click controls** - Start/Stop Everything, Colima start/stop, and per-cloud Start / Stop / Restart / Logs / Reset. LocalCloud's Console button appears only while LocalCloud is the active GCP runtime; Cloud Lab itself is the UI for both Floci emulators.
+- **Health check** - provider-aware real end-to-end requests: on Floci GCP, Cloud Storage, Pub/Sub, Secret Manager, and BigQuery; on LocalCloud, Cloud Storage, Pub/Sub, Spanner, and BigQuery; on either AWS runtime, STS, S3, DynamoDB, and SQS. Produces a PASS/FAIL/SKIP report you can copy.
 - **Diagnostics** - failed actions open a logs sheet with the exact command, exit code/timeout, and stdout/stderr; crashed or stuck containers, OOM kills and Docker outages raise a problem banner and auto-open the relevant logs.
-- **Reset data** - per-cloud data reset with a Vim-navigable confirmation overlay (LocalCloud: `localcloud reset --local-only`; LocalStack: removes container + volume).
-- **Resource allocation (secondary)** - a searchable sheet for all 58 services with enable switches, RAM sliders, Min / Default / Max values, a live budget bar capped at 60% of host RAM and Colima VM memory, and three presets: **Minimal**, **Standard**, **Maximize** (fills the cap without ever exceeding it or per-service maximums).
-- **Runtime management (tertiary)** - a `⋯` menu on each cloud card for Check for updates, Upgrade to latest, Reinstall current image, and Change version / pin a tag - with preflight validation and automatic rollback on failure.
-- **Recent activity** - a live request feed at the bottom of the main window shows the latest operations on each runtime - for example `S3 · GetBucketWebsite 404`, `S3 · PutObject 200`, `GCS · UploadObject 200` - with status and relative time. It refreshes silently with the rest of the app.
+- **Reset data** - per-cloud data reset with a Vim-navigable confirmation overlay (Floci: removes the container + `floci_*_data` volume; LocalCloud: `localcloud reset --local-only`; LocalStack: removes container + `localstack_data` volume).
+- **Resource allocation (secondary)** - a searchable sheet for 58 service budgets with enable switches, RAM sliders, Min / Default / Max values, a live budget bar capped at 60% of host RAM and Colima VM memory, and three presets: **Minimal**, **Standard**, **Maximize** (fills the cap without ever exceeding it or per-service maximums).
+- **Runtime management (tertiary)** - a `⋯` menu on each cloud card for Check for updates, Upgrade to latest, Reinstall current image, and Change version / pin a tag - with Docker Hub resolution, health verification, and automatic rollback on failure. Works for Floci images and the LocalCloud/LocalStack fallbacks.
+- **Recent activity** - a live request feed at the bottom of the main window shows the latest operations on each active runtime - for example `S3 · GetBucketWebsite 404`, `S3 · PutObject 200`, `GCS · UploadObject 200`, `Pub/Sub · Publish` - with status and relative time. It refreshes silently with the rest of the app.
 - **Project links** - a **Projects** strip and a Vim-navigable manager sheet (`p` or `⇧⌘P`) for saving local app URLs such as `http://localhost:8501` and marking each as connected to GCP, AWS, or both. Saved links open straight from the main window.
 - **Keyboard-first** - Vim motions (`j`/`k`/`h`/`l`, `gg`/`G`, `/` search, `?` help) and full keyboard operation of Resource allocation, runtime management, logs, reset confirmation, and Project links popups.
-- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, Open Console, Resource allocation, Project links, Start/Stop Everything, Quit.
+- **Menu bar extra** - cloud icon stays available when the main window is closed: status, versions, Open Cloud Lab, provider-aware Console/API info, Resource allocation, Project links, Start/Stop Everything, Quit.
 - **No Electron, no package managers** - one SwiftUI/AppKit binary compiled with `swiftc`; no Swift packages, Node, or third-party app frameworks.
 
 ## Screenshots
 
-| Resource allocation (secondary) | Runtime management (tertiary) | Project links |
-| --- | --- | --- |
-| ![Resource allocation](docs/resource-allocation.png) | ![Runtime management](docs/runtime-management.png) | ![Project links](docs/project-links.png) |
+| Resource allocation (secondary) | Runtime management (tertiary) |
+| --- | --- |
+| ![Resource allocation](docs/resource-allocation.png) | ![Runtime management](docs/runtime-management.png) |
+
+| Project links | Recent activity on Floci |
+| --- | --- |
+| ![Project links](docs/project-links.png) | ![Recent activity](docs/recent-activity.png) |
 
 ## Requirements and dependencies
 
@@ -83,16 +108,19 @@ by hand (`colima`, `docker`, `localcloud`), so anything it does can be reproduce
 - **macOS 14 (Sonoma) or newer, Apple Silicon (arm64)** - the app is built for `arm64-apple-macos14.0`.
 - **Xcode Command Line Tools** - provides `swiftc` to build the app.
 - **[Colima](https://github.com/abhinav/colima)** and the **Docker CLI** - `brew install colima docker`.
-- **[LocalCloud](https://local.cloud/docs/)** CLI 0.1.16+ at `~/.local/bin/localcloud` (alias `lc`), plus access to the `agentcloud/localcloud` Docker image.
-- **Docker access to `localstack/localstack:4.14.0`** - pulled automatically on first start.
+- **Docker access to the Floci images** - `floci/floci:2.7.0` and `floci/floci-gcp:0.16.0`, pulled automatically on first start. No account, license key, or auth token is needed; Floci is MIT licensed and always free. Docker-backed Floci features (Lambda, RDS, ECS, EKS, Cloud Run, GKE, Cloud SQL, BigQuery's DuckDB sidecar) use the mounted Docker socket.
+- **Optional fallback access**:
+  - **[LocalCloud](https://local.cloud/docs/)** CLI 0.1.16+ at `~/.local/bin/localcloud` plus the `agentcloud/localcloud` image, if you want the LocalCloud fallback (Spanner/Bigtable/Memorystore etc).
+  - Docker access to `localstack/localstack:4.14.0` if you want the LocalStack fallback.
 - **macOS system runtimes** used by the helper scripts (standard library only):
   - `/usr/bin/python3` - `json`, `os`, `re`, `subprocess`, `sys`, `time`, `urllib.request`
-  - `/usr/bin/ruby` - `yaml`, `open3`, `fileutils`
+  - `/usr/bin/ruby` - `yaml`, `open3`, `fileutils` (only needed for the LocalCloud fallback helper)
 
 ### Optional CLI tools (for using the emulators)
 
-- **AWS CLI** (`brew install awscli`) - S3, DynamoDB, SQS, STS, etc.
-- **Google Cloud SDK** (`brew install --cask google-cloud-sdk`) - `gcloud storage`, `gcloud pubsub`, `gcloud spanner`, and `cbt` for Bigtable.
+- **AWS CLI** (`brew install awscli`) - S3, DynamoDB, SQS, STS, etc. Works against both Floci and LocalStack on `:4566`.
+- **Google Cloud SDK** (`brew install --cask google-cloud-sdk`) - `gcloud storage`, `gcloud pubsub`, `gcloud secrets` (Floci GCP and LocalCloud), plus `gcloud spanner` and `cbt` for Bigtable on the LocalCloud fallback.
+- **Python SDKs** - `pip install -r requirements-sdk.txt` in a venv for the optional smoke test (see [Python SDKs and drop-in compatibility](#python-sdks-and-drop-in-compatibility)).
 - `curl` - used for BigQuery REST queries and health probes.
 
 ### Build dependencies
@@ -112,16 +140,16 @@ cd ~/cloud-emulators
 brew install colima docker
 brew install awscli
 brew install --cask google-cloud-sdk
-# Install LocalCloud CLI 0.1.16+ from https://local.cloud/docs/ (expected at ~/.local/bin/localcloud)
 
-# 3. Optional: start from the reference LocalCloud config
-mkdir -p ~/.local/share/localcloud
-cp config/localcloud.example.yaml ~/.local/share/localcloud/localcloud.yaml
+# Optional only if you want the LocalCloud fallback:
+# install the LocalCloud CLI 0.1.16+ from https://local.cloud/docs/ (expected at ~/.local/bin/localcloud)
+# mkdir -p ~/.local/share/localcloud
+# cp config/localcloud.example.yaml ~/.local/share/localcloud/localcloud.yaml
 
-# 4. Build the app
+# 3. Build the app
 ./app/build-app.sh
 
-# 5. Launch
+# 4. Launch
 open app/CloudLab.app
 # Optional: drag app/CloudLab.app into /Applications
 ```
@@ -132,20 +160,28 @@ open app/CloudLab.app
 ## Quick start
 
 ```bash
-# Start Colima (if needed), LocalStack, and LocalCloud
+# Start Colima (if needed), Floci GCP, and Floci
 ~/cloud-emulators/emu start
 
 # Or use the app's "Start Everything" button / menu bar extra
 
-# Wire your current terminal to the emulators
+# Wire your current terminal to the active providers
 source ~/cloud-emulators/env.sh
 
 # Check status
 ~/cloud-emulators/emu status
+
+# Optional: switch a cloud to its fallback runtime (Floci remains the default)
+~/cloud-emulators/emu switch gcp localcloud
+~/cloud-emulators/emu switch aws localstack
+source ~/cloud-emulators/env.sh   # re-source after switching providers
 ```
 
-`env.sh` points AWS at LocalStack with dummy credentials (`AWS_PROFILE=localstack`) and runs `eval "$(localcloud env)"`
-so Google SDKs/CLIs target LocalCloud. Open a new terminal (or `unset` the variables) to go back to normal.
+With Floci primary, `env.sh` exports `GOOGLE_CLOUD_PROJECT=floci-local` plus the gRPC/REST
+`*_EMULATOR_HOST` variables pointing at `http://127.0.0.1:4588` (and convenience aliases such as
+`BIGQUERY_EMULATOR_HOST`), and points AWS at `http://127.0.0.1:4566` with dummy credentials. If you switch
+GCP to the LocalCloud fallback, `env.sh` instead runs `eval "$(localcloud env)"` for `local-gcp-project`.
+Open a new terminal (or re-source `env.sh`) after a provider switch, or `unset` the emulator variables to go back to normal.
 
 ## Python SDKs and drop-in compatibility
 
@@ -160,28 +196,29 @@ pip install -r requirements-sdk.txt
 python sdk-smoke-test.py          # or --gcp-only / --aws-only / --skip-lambda
 ```
 
-The smoke test runs real client calls and cleans up everything it creates. It currently passes all 22 checks
-against LocalCloud 0.1.17 and LocalStack 4.14.0 (tested with `boto3` 1.45.8, `redis` 8.2.1, and current pip
-releases of the `google-cloud-*` packages).
+The smoke test runs real client calls and cleans up everything it creates. It auto-detects the active providers
+from `env.sh`: all **19 checks pass on Floci GCP 0.16.0 + Floci 2.7.0**, and all **22 pass when both fallbacks are
+active** (LocalCloud 0.1.17 + LocalStack 4.14.0), tested with `boto3` 1.45.8 and current `google-cloud-*` releases.
 
 | Service | Package | Setup after `source env.sh` |
 | --- | --- | --- |
-| GCP Cloud Storage | `google-cloud-storage` | None - `storage.Client(project=...)` works as on GCP. |
-| GCP Pub/Sub | `google-cloud-pubsub` | None - `PublisherClient()` / `SubscriberClient()`. |
-| GCP Firestore | `google-cloud-firestore` | None - `firestore.Client(project=...)`. |
-| GCP Spanner | `google-cloud-spanner` | None - `spanner.Client(project=...)`; use the `emulator-config` instance configuration. |
-| GCP Bigtable | `google-cloud-bigtable` | None - `bigtable.Client(project=..., admin=True)`. |
-| GCP BigQuery | `google-cloud-bigquery` | Pass `AnonymousCredentials()` and `client_options={"api_endpoint": os.environ["BIGQUERY_EMULATOR_HOST"]}`. |
-| GCP Secret Manager, KMS, Cloud Tasks, Cloud Scheduler | corresponding `google-cloud-*` packages | Use `transport="rest"`, `credentials=AnonymousCredentials()`, and `client_options={"api_endpoint": os.environ["LOCALCLOUD_GATEWAY"]}`. The default gRPC transport tries TLS against LocalCloud's plaintext gateway and fails. |
-| GCP Memorystore | `redis` | None - connect to `REDIS_HOST` (`host:port`). |
-| AWS (LocalStack services) | `boto3` | None - `boto3.client(...)` picks up `AWS_ENDPOINT_URL` and the dummy credentials. |
+| GCP Cloud Storage | `google-cloud-storage` | None - `storage.Client(project=...)` uses `STORAGE_EMULATOR_HOST` (`http://127.0.0.1:4588` on Floci GCP, `:5382` on LocalCloud). |
+| GCP Pub/Sub | `google-cloud-pubsub` | None - `PublisherClient()` / `SubscriberClient()` use `PUBSUB_EMULATOR_HOST`. |
+| GCP Firestore | `google-cloud-firestore` | None - `firestore.Client(project=...)` uses `FIRESTORE_EMULATOR_HOST`. |
+| GCP Datastore / Firebase Auth | `google-cloud-datastore` / `firebase-admin` | Floci GCP only; `DATASTORE_EMULATOR_HOST` and `FIREBASE_AUTH_EMULATOR_HOST` point at `:4588`. |
+| GCP BigQuery | `google-cloud-bigquery` | Pass `AnonymousCredentials()` and `client_options={"api_endpoint": os.environ["BIGQUERY_EMULATOR_HOST"]}`. On Floci, GoogleSQL runs in a DuckDB sidecar container. |
+| GCP Secret Manager, Cloud Tasks, Cloud Scheduler | corresponding `google-cloud-*` packages | Use `transport="rest"`, `credentials=AnonymousCredentials()`, and `client_options={"api_endpoint": endpoint}`, where endpoint is `http://127.0.0.1:4588` on Floci or `os.environ["LOCALCLOUD_GATEWAY"]` on LocalCloud. Default gRPC tries TLS against the plaintext endpoint and fails. |
+| GCP Cloud KMS | `google-cloud-kms` | REST transport + `AnonymousCredentials` + the same endpoint works for key rings/keys/list. On Floci, crypto operations are documented with a plaintext gRPC channel (`KeyManagementServiceGrpcTransport(channel=grpc.insecure_channel("127.0.0.1:4588"))`); the smoke test lists key rings via REST. |
+| GCP Spanner, Bigtable, Memorystore | `google-cloud-spanner`, `google-cloud-bigtable`, `redis` | LocalCloud fallback only. LocalCloud: plain clients (Spanner with `emulator-config`) and `redis` via `REDIS_HOST`. Floci GCP does not provide Spanner or Memorystore, and Bigtable admin `CreateInstance` returned `MethodNotImplemented` in testing. |
+| AWS (Floci 139 services / LocalStack 35) | `boto3` | None - `boto3.client(...)` uses `AWS_ENDPOINT_URL=http://127.0.0.1:4566` and the dummy credentials from `env.sh`. Lambda works with the mounted Docker socket (first invoke may need warm-up). |
 
-The two non-drop-in patterns look like this:
+The non-drop-in GCP patterns look like this (set `endpoint` to `http://127.0.0.1:4588` for Floci or
+`os.environ["LOCALCLOUD_GATEWAY"]` for LocalCloud):
 
 ```python
 import os
 from google.auth.credentials import AnonymousCredentials
-from google.cloud import bigquery
+from google.cloud import bigquery, secretmanager
 
 bq = bigquery.Client(
     project=os.environ["GOOGLE_CLOUD_PROJECT"],
@@ -189,23 +226,32 @@ bq = bigquery.Client(
     client_options={"api_endpoint": os.environ["BIGQUERY_EMULATOR_HOST"]},
 )
 print(list(bq.query("SELECT 1").result()))
-```
 
-```python
-import os
-from google.auth.credentials import AnonymousCredentials
-from google.cloud import secretmanager
-
+endpoint = os.environ.get("LOCALCLOUD_GATEWAY") or os.environ["BIGQUERY_EMULATOR_HOST"]
 sm = secretmanager.SecretManagerServiceClient(
     credentials=AnonymousCredentials(),
     transport="rest",
-    client_options={"api_endpoint": os.environ["LOCALCLOUD_GATEWAY"]},
+    client_options={"api_endpoint": endpoint},
 )
 parent = f"projects/{os.environ['GOOGLE_CLOUD_PROJECT']}"
 print(list(sm.list_secrets(request={"parent": parent})))
 ```
 
-AWS needs no code changes beyond sourcing `env.sh`:
+For Floci KMS crypto calls (not needed for simple key-ring listing), use Floci's documented plaintext channel:
+
+```python
+import grpc
+from google.cloud import kms
+from google.cloud.kms_v1.services.key_management_service.transports.grpc import (
+    KeyManagementServiceGrpcTransport,
+)
+
+kms_client = kms.KeyManagementServiceClient(
+    transport=KeyManagementServiceGrpcTransport(channel=grpc.insecure_channel("127.0.0.1:4588"))
+)
+```
+
+AWS needs no code changes beyond sourcing `env.sh` (on either Floci or LocalStack):
 
 ```python
 import boto3
@@ -216,14 +262,18 @@ print(s3.list_buckets()["Buckets"])
 
 What `sdk-smoke-test.py` verifies:
 
-- **GCP** - Storage bucket/upload/download/list; BigQuery query; Pub/Sub topic + subscription, publish/pull/ack; Firestore set/get/query; Spanner instance + database + DDL + insert + query; Bigtable instance/table/write/read; Secret Manager create/version/access/delete; KMS list key rings; Cloud Tasks create/list/delete queue; Cloud Scheduler list jobs; Memorystore Redis ping/set/get.
-- **AWS** - STS, S3, DynamoDB, SQS, SNS, Secrets Manager, SSM Parameter Store, EC2 (`DescribeRegions`), EventBridge, CloudFormation, and Lambda (zip function create + warm-up + invoke; the first invoke can take 15-60 seconds).
+- **GCP on Floci (19 checks total with AWS)** - Storage bucket/upload/download/list; BigQuery query; Pub/Sub topic + subscription, publish/pull/ack; Firestore set/get/query; Secret Manager create/version/access/delete; KMS list key rings; Cloud Tasks create/list/delete queue; Cloud Scheduler list jobs. Spanner/Bigtable/Memorystore are skipped with a clear message.
+- **GCP on LocalCloud fallback (22 checks total)** - the same 8 Floci-compatible checks plus Spanner instance + database + DDL + insert + query, Bigtable instance/table/write/read, and Memorystore Redis ping/set/get.
+- **AWS on either Floci or LocalStack** - STS, S3, DynamoDB, SQS, SNS, Secrets Manager, SSM Parameter Store, EC2 (`DescribeRegions`), EventBridge, CloudFormation, and Lambda (zip function create + warm-up + invoke).
 
 ### What is not a full drop-in replacement
 
-- **GCP gaps** - Compute Engine and Vertex AI are not emulated by LocalCloud (they expose stub routes for SDK/Terraform wiring only). Cloud Run (Docker-backed) and GKE (metadata-only on the `lite` image) are opt-in via `localcloud start --services cloudrun,gke`; they are not part of the default 23-service Cloud Lab config or its Resource allocation catalog. The `lite` image also omits BigQuery ML, JavaScript UDFs, Cloud SQL `EXTERNAL_QUERY`, and real GKE clusters. Real IAM enforcement, VPC/networking, quotas, regions, billing, and the Google Cloud Console are not replicated, and `gcloud`/`bq` coverage is partial; see LocalCloud's [compatibility page](https://local.cloud/compatibility/) for per-service boundaries.
-- **AWS gaps** - LocalStack Community 4.14.0 covers 35 services. Common learning services such as RDS, ECS/EKS, ECR, CloudFront, Cognito, Athena, Glue, Bedrock, and SageMaker are not included. EC2 and CloudFormation emulate APIs rather than provisioning real AWS infrastructure, IAM permissions are permissive, there is no AWS web console, and S3 buckets did not survive container restarts in our LocalStack 4.14.0 testing (DynamoDB state did).
-- **Bottom line** - The 23 LocalCloud services and 35 LocalStack services are usable for studying and practicing their APIs, SDKs, data flows, and local integration code. They are not a substitute for real GCP/AWS when you need the missing services, true infrastructure semantics, IAM enforcement, networking, or production behavior.
+- **Floci is two per-cloud emulators, not one all-clouds container** - Cloud Lab runs `floci/floci` (AWS) and `floci/floci-gcp` (GCP) as separate containers and gives them one UI. Floci also has separate Azure/OCI emulators that Cloud Lab does not manage.
+- **Floci GCP gaps (0.16.0)** - Spanner, Memorystore (Redis/Valkey), AlloyDB, Dataproc, Workflows, and Sheets are not provided (use the LocalCloud fallback for those); Bigtable is partial (admin `CreateInstance` was not implemented); Cloud Functions and Cloud FTP are control-plane only; Compute Engine is a control plane without guest VMs; Cloud Tasks tracks tasks without dispatching them; Cloud Run, GKE, Cloud SQL, BigQuery, and Managed Kafka use Docker-backed sidecars. IAM accepts dummy/unspecified credentials by default and has opt-in but partial enforcement; there is no GCP web console and no production-grade IAM/networking/quotas/billing behavior.
+- **Floci AWS gaps (2.7.0)** - 139 services are advertised, including RDS, ECS, EKS, EC2, Cognito, CloudFront, Athena, Glue, Bedrock, and SageMaker, but fidelity varies: some are metadata/control-plane emulations or stubs, Docker-backed services need Docker and may pull images, IAM enforcement is off by default, and there is no real AWS console. Cloud Lab is the UI; Floci's optional web-console sidecar is disabled in the Cloud Lab container config. Floci's request log (used for activity) stores full request/response bodies including secrets, so keep it local-only.
+- **Fallback GCP gaps (LocalCloud)** - proprietary preview software; `lite` image excludes Compute Engine/Vertex AI real execution (stubs only), real GKE clusters, BigQuery ML, JavaScript UDFs, and Cloud SQL `EXTERNAL_QUERY`; IAM/networking/quotas/Console are not replicated.
+- **Fallback AWS gaps (LocalStack Community 4.14.0)** - 35 services; newer LocalStack images may require an account/auth token; RDS, ECS/EKS, ECR, CloudFront, Cognito, Athena, Glue, Bedrock, and SageMaker are absent; S3 state did not survive container recreation in our testing.
+- **Bottom line** - On Floci primary you can study and practice a broad set of AWS services plus 28 GCP services (including Cloud Run, GKE, Cloud SQL, BigQuery, Firestore, Pub/Sub, GCS, Secret Manager, KMS, IAM, Logging, Monitoring, Eventarc, Firebase Auth, and Datastore) without any account or auth token; switch to LocalCloud when you need Spanner, full Bigtable, or Memorystore, and to LocalStack if you specifically need its 35-service behavior. None of the emulators replaces real GCP/AWS for unsupported services, production IAM/networking, quotas, or true cloud infrastructure semantics.
 
 ## Using Cloud Lab
 
@@ -231,7 +281,7 @@ What `sdk-smoke-test.py` verifies:
 
 - **Header** - app identity, overall status pill, manual refresh, and the `⋯` menu for Resource allocation and Project links.
 - **Primary action row** - one state-aware main action (`Start Everything` when stopped/partial, `Stop Everything` when everything runs) plus `Health check`.
-- **Cloud runtimes** - GCP LocalCloud and AWS LocalStack cards: status, version, a large service-count metric, Start/Stop/Restart, Console, Logs, Reset data, and the `⋯` manage menu. Cards flex to fill the window height, and **Show services** expands the key service chips one card at a time.
+- **Cloud runtimes** - GCP and AWS cards for the active provider: status, provider + version, a large service-count metric, Start/Stop/Restart, Logs, Reset data, and the `⋯` manage menu plus a **Primary / Fallback** provider pill. Cards flex to fill the window height, and **Show services** expands the provider's key service chips one card at a time. On Floci, the pill shows **Primary** for Floci GCP / Floci; switching to LocalCloud / LocalStack shows **Fallback** and brings back LocalCloud's Console button. Switching stops the old runtime and starts the selected one, and prints a banner reminding you to re-source `env.sh` in open terminals.
 - **Environment** - a single compact strip for Colima VM (specs, Start/Stop) and Docker Engine reachability.
 - **Projects** - saved app links as clickable pills (cloud badge + host URL); **Add link** / **Manage links** opens the Project links sheet.
 - **Terminal** - `New terminal` opens Terminal with `env.sh` loaded; `Copy command` copies the setup line.
@@ -243,7 +293,7 @@ What `sdk-smoke-test.py` verifies:
 
 Open it from the header `⋯` menu, the menu bar icon, or press `/` (search ready) / `⌘,`.
 
-- **58 services**: 23 GCP and 35 AWS. Search by name, service ID, or cloud; filter with `All / GCP / AWS`.
+- **58 service budgets**: 23 GCP and 35 AWS (the common services across the runtimes; Floci additionally exposes services beyond these 58). Search by name, service ID, or cloud; filter with `All / GCP / AWS`.
 - **Three presets** (click the buttons or press `m` to cycle; they preserve which services are enabled):
   - **Minimal** - sets every enabled service to its minimum (about 1.6 GB total with all 58 enabled).
   - **Standard** - sets every enabled service to the recommended default (6.0 GB total).
@@ -255,36 +305,39 @@ Open it from the header `⋯` menu, the menu bar icon, or press `/` (search read
   - **Cloud SQL** - `services.catalog.cloudsql.config.mysql_innodb_buffer_pool_size` (allocation ÷ 8, clamped 32-512 MB)
 - **Budget**: total allocation must stay under the **hard cap** = min(60% of host RAM, Colima VM memory − reserve), where reserve = min(512 MB, Colima RAM ÷ 16). On a 16 GB Mac with an 8 GB Colima VM: hard cap 9.6 GB, soft target 50% = 8 GB, budget = 7.5 GB after the 512 MB reserve. Defaults total **6.0 GB (37.5% of host RAM)**: GCP 4.0 GB + AWS 2.0 GB.
 - **Enforcement**:
-  - **GCP**: the enabled GCP sum becomes `host.memory` for the LocalCloud container; the enabled list becomes `services.enabled`; native caps are written under `services.catalog`.
-  - **AWS**: the enabled AWS sum becomes the LocalStack container memory limit; enabled services are passed as `SERVICES`; disabled services are not loaded.
-  - Other services share their cloud's container cap; per-service values are budget shares (LocalCloud/LocalStack each run all their services in one container).
-- **Apply & Restart** writes `resources.json`, rewrites `~/.local/share/localcloud/localcloud.yaml`, and restarts only the clouds whose effective settings changed. Stopped clouds pick up the new settings on their next start.
+  - **Floci GCP / Floci AWS**: the enabled cloud sum becomes the Floci container memory limit (`--memory`). Matching disabled services are passed as `FLOCI_GCP_SERVICES_<NAME>_ENABLED=false` / `FLOCI_SERVICES_<NAME>_ENABLED=false`; Floci services outside the 58-service catalog stay enabled. Native per-service caps below are not applied on Floci (BigQuery uses its DuckDB sidecar).
+  - **LocalCloud (fallback)**: the enabled GCP sum becomes `host.memory`; the enabled list becomes `services.enabled`; native caps are written under `services.catalog`.
+  - **LocalStack (fallback)**: the enabled AWS sum becomes the LocalStack container memory limit; enabled services are passed as `SERVICES`; disabled services are not loaded.
+  - Other services share their cloud's container cap; per-service values are budget shares (each runtime runs its services in one container).
+- **Apply & Restart** writes `resources.json`, rewrites LocalCloud's YAML only when LocalCloud is the active GCP provider, and recreates/restarts only the active clouds whose effective settings changed. Stopped clouds pick up the new settings on their next start; Floci containers read memory and disabled-service flags from `resources.json` via `floci-run.py`.
 
 ### Runtime management (tertiary)
 
 Each cloud card has a **`⋯` manage menu** (tertiary actions, tucked away from the main status view):
 
-- **Manage `<runtime>`…** / **Change version…** - opens the management sheet.
+- **Manage `<runtime>`…** / **Change version…** - opens the management sheet for the active provider, showing its runtime/version/image and notes (Floci GCP, Floci, LocalCloud, or LocalStack).
 - **Check for updates** - queries Docker Hub for the latest tag and shows a banner (and updates the sheet if open).
-- **Upgrade to latest** - LocalCloud: `localcloud update` (CLI) + `localcloud start --pull` (newest image on channel); LocalStack: resolves the newest Docker Hub tag, pulls it, recreates, verifies health, and rolls back to the previous image on failure.
+- **Upgrade to latest** - Floci: resolves the newest stable semver tag for `floci/floci` or `floci/floci-gcp`; LocalCloud: `localcloud update` (CLI) + `localcloud start --pull`; LocalStack: resolves the newest Docker Hub tag. All pull first, recreate, verify health, and roll back to the previous image on failure.
 - **Reinstall current image** - pulls the configured image again, recreates the container, verifies health, and rolls back on failure.
 - **Pin a version** - enter a tag or image reference in the management sheet and press **Apply version** (`⌘↩`):
+  - Floci GCP examples: `0.16.0`, `latest`, `0.14.0`, or a full image. Normalized to `floci/floci-gcp:<tag>`, saved in `providers.json`, pulled, applied, and rolled back on failure.
+  - Floci AWS examples: `2.7.0`, `latest`, `2.6.0`, or a full image. Normalized to `floci/floci:<tag>`, saved in `providers.json`, pulled, applied, and rolled back on failure.
   - LocalCloud examples: `lite`, `0.1.20-lite`, `0.1.20`, `latest`, or a full image. Normalized to `agentcloud/localcloud:<tag>`, saved as `host.image`, pulled, applied, and rolled back on failure.
   - LocalStack examples: `4.14.0`, `latest`, `4.13.0`, or a full image. Normalized to `localstack/localstack:<tag>`, saved in `runtimes.json`, pulled, recreated, verified, and rolled back on failure.
 
 Notes:
-- LocalCloud's 23 GCP services and LocalStack's 35 AWS services each ship as **one image**. Per-service runtime upgrades are not possible; upgrading/reinstalling a runtime updates all of its services together. (Per-service **config** lives in Resource allocation.)
-- Newer LocalStack images may require a LocalStack auth token. If an upgrade fails (pull error, container exits, or health timeout), Cloud Lab prints the container logs and recreates the previous image automatically; the failure is reported in the logs sheet.
-- Data volumes are never removed by upgrade/reinstall/version actions.
+- Every runtime ships all of its services in **one image** - Per-service runtime upgrades are not possible; upgrading/reinstalling a runtime updates all of its services together. (Per-service **config** lives in Resource allocation.)
+- Floci images are MIT, account-free, and token-free. Floci GCP is `floci/floci-gcp:0.16.0`; Floci AWS is `floci/floci:2.7.0`. Newer LocalStack images may require a LocalStack auth token; if any upgrade fails (pull error, container exits, or health timeout), Cloud Lab prints the container logs and recreates the previous image automatically.
+- Data volumes are never removed by upgrade/reinstall/version actions (`floci_gcp_data`, `floci_aws_data`, `localcloud-data`, `localstack_data`).
 
 ### Recent activity
 
 A bright **Recent activity** card below the main controls shows the latest API requests on each cloud, with the service badge, operation, status code, and relative time (for example `S3 · GetBucketWebsite 404 · just now`).
 
-- **AWS** operations come from LocalStack request log lines (`AWS s3.PutObject => 200`, `AWS lambda.Invoke => 409`), so any service LocalStack logs is covered.
-- **GCP** operations come from LocalCloud's project request log (`/requests?project=<id>`) plus the GCS emulator log. REST paths and gRPC methods are mapped to readable names such as `UploadObject`, `CreateTopic`, `CreateSecret`, `Encrypt`, `DeleteQueue`, `Query`, or `ExecuteSql`.
-- **Firestore, Bigtable, and Memorystore** do not expose per-request log lines, so they fall back to request-counter deltas from `/services` and appear as `Request` / `N requests` activity while the app is running.
-- The feed keeps up to 120 observed events in memory, shows the latest 4 per cloud, ignores the app's own status polling, and clears a cloud's events when its data is reset. Hover a row for the raw method and path.
+- **AWS on Floci** - Floci's container writes every request/response as one HAR-shaped JSON line (`FLOCI_REQUEST_LOG_ENABLED=true`, `/app/data/floci-requests.jsonl`). Cloud Lab reads the newest lines and maps S3 REST paths/queries (CreateBucket, PutObject, GetObject, GetBucketWebsite, DeleteObject, ...), `X-Amz-Target` actions (DynamoDB, SQS, SSM, Secrets Manager, ...), Query-protocol actions (STS, SNS, EC2, IAM, CloudFormation, ...), and Lambda REST paths to provider/service/operation with the real HTTP status. **Security note:** Floci's request log contains request/response bodies including secrets; it lives only in the local Docker volume.
+- **GCP on Floci GCP** - Floci logs every API request at INFO (`Incoming request: POST /google.pubsub.v1.Publisher/CreateTopic`, `/bigquery/v2/...`, `/v1/projects/.../secrets`, `/storage/v1/...`, etc.). Cloud Lab maps those paths to service badges and operation names (`CreateTopic`, `Publish`, `Query`, `CreateSecret`, `UploadObject`, `ListBuckets`, ...); status codes are not present in that log, so rows show operation + time only. The app's own `/_floci/health` polling is filtered out.
+- **Fallbacks** - AWS on LocalStack comes from its request log lines (`AWS s3.PutObject => 200`); GCP on LocalCloud comes from its project request log (`/requests?project=<id>`) plus the GCS emulator log, with request-counter fallbacks for Firestore/Bigtable/Memorystore.
+- The feed keeps up to 120 observed events in memory, shows the latest 4 per cloud, ignores the app's own status polling, and clears a cloud's events when its provider is switched or its data is reset. Hover a row for the raw method and path.
 - It updates silently on the same 2.5 s cycle as status: no spinner, no flashing, and failures in activity collection are ignored rather than raising a problem. Activity is in-memory only, not a durable audit log.
 
 ### Project links
@@ -317,7 +370,7 @@ Press **`?`** in the app for the full overlay.
 | `⌘⇧H` | Run Health check |
 | `⌘⇧/` | Toggle shortcuts overlay |
 
-`j`/`k` follows the visual reading order: header, primary actions, each cloud card top to bottom (manage menu, Show services, action row, Logs, Reset), Environment, Projects (link pills, then Manage links), Terminal, then the footer. `h`/`l` moves within the current control row.
+`j`/`k` follows the visual reading order: header, primary actions, each cloud card top to bottom (runtime **Primary/Fallback** pill, `⋯` manage menu, Show services, action row, Logs, Reset), Environment, Projects (link pills, then Manage links), Terminal, then the footer. `h`/`l` moves within the current control row. Pressing `Enter` on a card's runtime pill switches that cloud to the other provider (with the same stop/start flow as the menu); opening the pill with a mouse shows both runtime choices explicitly.
 
 **Resource allocation sheet**
 
@@ -377,18 +430,25 @@ Press **`?`** in the app for the full overlay.
 ## CLI helpers
 
 ```bash
-# Start/stop/status everything
+# Start/stop/status the active providers (Floci primary by default)
 ~/cloud-emulators/emu start
 ~/cloud-emulators/emu stop
 ~/cloud-emulators/emu status
 
-# Point the current shell at the emulators
+# Switch a cloud between primary Floci and its fallback runtime
+~/cloud-emulators/emu switch gcp localcloud   # or: emu switch gcp floci-gcp
+~/cloud-emulators/emu switch aws localstack   # or: emu switch aws floci
+source ~/cloud-emulators/env.sh                # re-source after switching
+
+# Point the current shell at the active providers
 source ~/cloud-emulators/env.sh
 
-# LocalStack container management (used by emu and Cloud Lab)
-./localstack-run.py ensure | restart | upgrade | reinstall | set-version <tag> | latest
+# Floci runtime management (used by emu and Cloud Lab)
+./floci-run.py aws ensure | restart | stop | reset | upgrade | reinstall | set-version <tag> | latest
+./floci-run.py gcp ensure | restart | stop | reset | upgrade | reinstall | set-version <tag> | latest
 
-# LocalCloud runtime management (used by Cloud Lab)
+# Fallback runtime management
+./localstack-run.py ensure | restart | upgrade | reinstall | set-version <tag> | latest
 ./localcloud-manage.rb upgrade
 ./localcloud-manage.rb reinstall
 ./localcloud-manage.rb set-version <tag-or-image>
@@ -402,18 +462,21 @@ python sdk-smoke-test.py
 
 ## Local endpoints and ports
 
-| Service | Local endpoint |
+| Primary service | Local endpoint |
 | --- | --- |
-| LocalCloud console / gateway / most REST + gRPC APIs | `127.0.0.1:5380` |
-| Cloud Storage (GCS) | `127.0.0.1:5382` |
-| Pub/Sub | `127.0.0.1:5383` |
-| Firestore | `127.0.0.1:5384` |
-| Bigtable | `127.0.0.1:5385` |
-| Spanner gRPC / REST | `127.0.0.1:5386` / `5387` |
-| BigQuery REST / gRPC | `127.0.0.1:5388` / `5389` |
-| Memorystore (Redis/Valkey) | `127.0.0.1:5390` |
-| Cloud SQL PostgreSQL / MySQL | `127.0.0.1:5391` / `5406` |
-| LocalStack (all AWS services) | `127.0.0.1:4566` (plus `4510-4559`) |
+| **Floci GCP (all emulated GCP APIs, gRPC + REST)** | `127.0.0.1:4588` (single port; Docker-backed Cloud Run/GKE/Cloud SQL expose generated sidecar endpoints) |
+| **Floci (all emulated AWS services)** | `127.0.0.1:4566` (shared with LocalStack when that fallback is active) |
+| Floci control plane (health, info, reset, init) | `http://127.0.0.1:4588/_floci/...` (GCP) or `http://127.0.0.1:4566/_floci/...` (AWS) |
+| LocalStack fallback (AWS) | `127.0.0.1:4566` (plus `4510-4559`) |
+| LocalCloud fallback console / gateway / most REST + gRPC APIs | `127.0.0.1:5380` |
+| LocalCloud fallback Cloud Storage (GCS) | `127.0.0.1:5382` |
+| LocalCloud fallback Pub/Sub | `127.0.0.1:5383` |
+| LocalCloud fallback Firestore | `127.0.0.1:5384` |
+| LocalCloud fallback Bigtable | `127.0.0.1:5385` |
+| LocalCloud fallback Spanner gRPC / REST | `127.0.0.1:5386` / `5387` |
+| LocalCloud fallback BigQuery REST / gRPC | `127.0.0.1:5388` / `5389` |
+| LocalCloud fallback Memorystore (Redis/Valkey) | `127.0.0.1:5390` |
+| LocalCloud fallback Cloud SQL PostgreSQL / MySQL | `127.0.0.1:5391` / `5406` |
 
 ## Data, config, and generated files
 
@@ -425,52 +488,66 @@ python sdk-smoke-test.py
 │   ├── ResourceAllocationSheet.swift
 │   ├── KeyboardSupport.swift    # Vim navigation + help overlay
 │   ├── RuntimeUpgrade.swift     # registry lookup, management sheet, card menus
-│   ├── ActivityFeed.swift       # request-log parsers, live activity card
+│   ├── RuntimeProviders.swift   # Floci/LocalCloud + Floci/LocalStack provider model
+│   ├── ActivityFeed.swift       # Floci/LocalStack/LocalCloud request parsers, live card
 │   ├── ProjectLinks.swift       # project link store, Projects strip, manager sheet
 │   ├── build-app.sh
 │   └── make-icon.swift
 ├── config/localcloud.example.yaml
 ├── docs/                        # README screenshots
-├── emu                          # start/stop/status wrapper
-├── env.sh                       # shell environment for AWS + GCP CLIs
-├── localstack-run.py            # LocalStack container lifecycle
-├── localcloud-manage.rb         # LocalCloud upgrade / reinstall / pin
-├── sdk-smoke-test.py            # real Python SDK checks for GCP + AWS
+├── emu                          # start/stop/status/switch wrapper
+├── env.sh                       # shell environment for the active providers
+├── floci-run.py                 # Floci AWS + Floci GCP container lifecycle
+├── localstack-run.py            # LocalStack fallback container lifecycle
+├── localcloud-manage.rb         # LocalCloud fallback upgrade / reinstall / pin
+├── sdk-smoke-test.py            # real Python SDK checks for the active providers
 ├── requirements-sdk.txt         # optional Python SDK packages for the smoke test
-└── (generated, gitignored) resources.json, runtimes.json,
+└── (generated, gitignored) resources.json, runtimes.json, providers.json,
     localcloud-catalog.json, projects.json, terminal.command
 ```
 
 | Path | Purpose |
 | --- | --- |
-| `~/.local/share/localcloud/localcloud.yaml` | LocalCloud config (services, memory, native caps, pinned `host.image`). Backups: `.cloudlab.bak` (resource apply), `.upgrade.bak` (version change). |
-| `~/cloud-emulators/resources.json` | Per-service allocation and enabled flags from Resource allocation. |
-| `~/cloud-emulators/runtimes.json` | LocalStack image selection (`localstack.image`). |
-| `~/cloud-emulators/localcloud-catalog.json` | Cached list of LocalCloud service IDs from `/services` (used to filter config after upgrades). |
+| `~/.local/share/localcloud/localcloud.yaml` | LocalCloud fallback config (services, memory, native caps, pinned `host.image`). Backups: `.cloudlab.bak` (resource apply), `.upgrade.bak` (version change). |
+| `~/cloud-emulators/providers.json` | Active GCP/AWS provider selection (`floci-gcp` or `localcloud`, `floci` or `localstack`) and pinned Floci images (`flociGcpImage`, `flociAwsImage`). |
+| `~/cloud-emulators/resources.json` | Per-service allocation and enabled flags from Resource allocation; Floci memory and disabled-service flags derive from it. |
+| `~/cloud-emulators/runtimes.json` | LocalStack fallback image selection (`localstack.image`). |
+| `~/cloud-emulators/localcloud-catalog.json` | Cached list of LocalCloud fallback service IDs from `/services`. |
 | `~/cloud-emulators/projects.json` | Saved Project links (name, URL, connected cloud). |
-| Docker volumes | `localcloud-data` and `localstack_data`. |
+| Docker volumes | `floci_gcp_data` (GCP Floci data + logs), `floci_aws_data` (AWS Floci data + `/app/data/floci-requests.jsonl`), `localcloud-data`, `localstack_data`. |
 
-> LocalCloud keeps its data in `localcloud-data` across stop/restart/reinstall. LocalStack's `localstack_data` volume is preserved, but in **LocalStack Community 4.14.0** S3 state did not survive container restarts in our testing (DynamoDB snapshots did) - treat S3 as ephemeral before upgrading or reinstalling LocalStack.
+> Floci keeps its persisted state in `floci_gcp_data` / `floci_aws_data` (`FLOCI_GCP_STORAGE_MODE` / `FLOCI_STORAGE_MODE=hybrid`) and the Floci AWS request log lives at `/app/data/floci-requests.jsonl` inside its volume. LocalCloud keeps its data in `localcloud-data` across stop/restart/reinstall. LocalStack's `localstack_data` volume is preserved, but in **LocalStack Community 4.14.0** S3 state did not survive container restarts in our testing (DynamoDB snapshots did).
 
 ## Upgrade safety and compatibility
 
-LocalCloud and LocalStack change over time; Cloud Lab is built to survive version bumps:
+Floci and the fallback runtimes change over time; Cloud Lab is built to survive version bumps:
 
+- **Floci runtime versioning**: `floci-run.py` pulls the target image first, recreates the container with the saved memory/enabled-service settings and data volume, verifies `/_floci/health` reports `status: UP`, and rolls back to the previous image on failure. `ensure` is idempotent and ignores Floci's injected `FLOCI_VERSION`/`FLOCI_GCP_VERSION` env keys when comparing config.
+- **Floci stable-tag resolution**: Docker Hub tag lookup accepts only stable `x.y.z` tags (for `floci/floci` and `floci/floci-gcp`), skipping `nightly*`, `latest*`, `*-compat`, and `*-baseline` channels.
+- **Provider config**: provider switches and pinned Floci images are saved atomically to `providers.json`; `env.sh`, `emu`, and `floci-run.py` read the same file.
+- **Floci API compatibility**: status and service chips come from `/_floci/health` (the shared Floci control-plane contract across emulators); tolerant parsing accepts string or object service states and falls back to the image tag if version info is missing.
 - **LocalCloud CLI upgrade** from 0.1.16 → 0.1.17 was tested against the same app, status parser and config; no app changes were needed.
-- **Config preflight**: resource allocation generates a candidate `localcloud.yaml` in a temp file and validates it with `localcloud start --dry-run --local-only --no-pull` before touching the real file.
-- **Catalog filtering**: enabled GCP IDs are filtered against the live `/services` catalog (cached to `localcloud-catalog.json` when stopped) so a removed service ID cannot break startup.
-- **Schema fallback**: if a future LocalCloud version rejects the native `services.catalog` overrides (BigQuery/Memorystore/Cloud SQL config keys), Cloud Lab retries without those overrides and still applies memory and enabled-service settings. If both attempts fail, the old config is left untouched and the error is reported.
+- **LocalCloud config preflight**: when LocalCloud is active, resource allocation generates a candidate `localcloud.yaml` in a temp file and validates it with `localcloud start --dry-run --local-only --no-pull` before touching the real file.
+- **LocalCloud catalog filtering**: enabled GCP IDs are filtered against the live `/services` catalog (cached to `localcloud-catalog.json` when stopped) so a removed service ID cannot break startup.
+- **LocalCloud schema fallback**: if a future LocalCloud version rejects the native `services.catalog` overrides (BigQuery/Memorystore/Cloud SQL config keys), Cloud Lab retries without those overrides and still applies memory and enabled-service settings. If both attempts fail, the old config is left untouched and the error is reported.
 - **Atomic config writes + backups**: `localcloud.yaml` is replaced atomically from the validated candidate; the previous file is kept as `.cloudlab.bak`.
-- **Runtime rollback**: both LocalStack and LocalCloud version changes pull first, verify health, and restore the previous image/config on failure (tested with a deliberately broken image).
-- **Tolerant probes**: LocalStack health parsing accepts string or object per-service states; missing fields fall back gracefully; LocalCloud status uses optional parsing.
+- **Runtime rollback**: LocalStack and LocalCloud version changes also pull first, verify health, and restore the previous image/config on failure (tested with a deliberately broken image). Floci rollbacks are implemented in `floci-run.py`.
+- **Tolerant probes**: health parsing accepts string or object per-service states for both Floci and LocalStack; missing fields fall back gracefully; LocalCloud status uses optional parsing.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
 | "Needs Docker" / Docker unreachable | Start Colima from the card or run `colima start --vz-rosetta --cpu 4 --memory 8 --disk 60`. |
-| LocalCloud card shows stopped with an error | Open Logs; check `localcloud status`; you can restore the config from the `.cloudlab.bak` backup or run `localcloud doctor`. |
-| Port 5380 or 4566 already in use | Stop the conflicting process or reset the cloud container; `localcloud start` also accepts `--port-range`. |
+| Port 4566 already in use when starting AWS | Only one AWS runtime can own `:4566`. Stop the other one (`./emu switch aws floci` or `./emu switch aws localstack`), then start again; `docker ps` shows whether `floci-aws` or `localstack` holds the port. |
+| Port 4588 already in use | Stop the conflicting process or the other Floci instance; `floci-run.py gcp ensure` recreates only the Cloud Lab `floci-gcp` container. |
+| Floci container shows stopped with an error | Open Logs or run `docker logs floci-gcp` / `docker logs floci-aws`; reinstall or pin the previous known-good tag from the `⋯` manage menu. |
+| `env.sh` still points at the old GCP runtime after switching | Re-run `source ~/cloud-emulators/env.sh` (or open a `New terminal`); the script reads `providers.json` each time it is sourced. |
+| Provider switch fails partway | Check the banner/logs sheet. The selection was saved before the stop/start steps; run `./emu switch gcp floci-gcp` (or `localcloud`) to finish or reverse it. |
+| Floci GCP service missing (Spanner, Memorystore, etc.) | Switch GCP to the LocalCloud fallback (`./emu switch gcp localcloud` or the **Primary / Fallback** pill). Spanner, Memorystore, and full Bigtable admin are LocalCloud-only. |
+| Floci GCP BigQuery / Cloud Run / GKE / Cloud SQL fails to start | These use Docker-backed sidecars. Confirm the Docker socket is mounted and Docker is reachable; check `docker ps -a` for sidecar containers and Floci logs. |
+| LocalCloud card shows not installed | Install LocalCloud CLI 0.1.16+ from <https://local.cloud/docs/> if you want the LocalCloud fallback, or keep using Floci GCP as primary (`./emu switch gcp floci-gcp`). |
+| LocalCloud card shows stopped with an error | Open Logs; check `localcloud status`; restore the config from the `.cloudlab.bak` backup or run `localcloud doctor`. |
 | LocalStack upgrade fails | Newer LocalStack images may require an auth token. Cloud Lab restores the previous image automatically; see the logs sheet for the container error. |
 | Resource Allocation apply fails validation | The config was not changed; open the error banner/logs. Use "Reset to defaults" in the sheet to regenerate a clean config. |
 | LocalStack container not created after reset | Press Start or run `./emu start`; `localstack-run.py ensure` recreates it from the saved settings. |
@@ -480,36 +557,38 @@ LocalCloud and LocalStack change over time; Cloud Lab is built to survive versio
 
 Cloud Lab is a single SwiftUI + AppKit application (`app/CloudLabApp.swift` plus focused source files), compiled directly with `swiftc` into one binary and wrapped in `CloudLab.app`. It has no Swift Package Manager dependencies and no Electron/Node runtime.
 
-- **Probing**: `Probe.collect()` combines `colima list --json`, `docker info`, `localcloud status --verbose`, container inspection and health HTTP probes. Parsing is defensive so new fields or changed shapes don't crash the app.
-- **Actions**: shell commands run off the main thread via `Process`, with timeouts, captured stdout/stderr, and error-log sheets on failure.
+- **Probing**: `Probe.collect()` combines `colima list --json`, `docker info`, and provider-specific probes: for Floci, Docker inspect + `/_floci/health` and `/_floci/info`; for LocalCloud, `localcloud status --verbose` + readiness/HTTP probes; for LocalStack, Docker inspect + `/_localstack/health`. Parsing is defensive so new fields or changed shapes don't crash the app.
+- **Providers**: `RuntimeProviders.swift` defines `GCPRuntime` (Floci GCP / LocalCloud) and `AWSRuntime` (Floci / LocalStack) plus `ProviderStore` (`providers.json`). The active provider flows through probing, actions, logs, health checks, resource application, and activity collection.
+- **Actions**: shell commands run off the main thread via `Process`, with timeouts, captured stdout/stderr, and error-log sheets on failure. Provider switches stop the current runtime, save the new selection, and start the replacement through the same helpers.
 - **Menu bar**: a SwiftUI `MenuBarExtra` shares the same `AppModel` as the main window.
-- **Resource sheet**: a draft `ResourcePlan` is edited locally, validated against a live budget, then applied atomically; only clouds whose effective config changed are restarted.
-- **Activity feed**: `ActivityProbe` reads LocalStack logs with `docker logs --tail` and LocalCloud's project-scoped `/requests` endpoint plus the in-container GCS log, maps raw methods/paths to operation names, and merges new events in memory without blocking or flashing the main probe cycle.
+- **Resource sheet**: a draft `ResourcePlan` is edited locally, validated against a live budget, saved to `resources.json`, applied to Floci container memory/disabled service flags via `floci-run.py`, and applied to LocalCloud's YAML only when LocalCloud is the active GCP provider; only clouds whose effective config changed are restarted.
+- **Floci request/activity parsing**: `FlociActivityParser` reads Floci GCP's `Incoming request: METHOD PATH` log lines and Floci AWS's HAR JSONL request log, mapping S3 REST/query subresources, AWS targets/Query actions, Lambda REST routes, and GCP REST/gRPC paths to service badges and operation names.
+- **Fallback activity parsing**: LocalStack request lines (`AWS s3.PutObject => 200`) and LocalCloud's project-scoped `/requests` endpoint plus the in-container GCS log, with service-counter fallback for Firestore/Bigtable/Memorystore.
 - **Project links**: `ProjectLinkStore` persists `projects.json` atomically; `ProjectLinksState` drives the Vim-navigable manager sheet and the Projects strip reads the same list.
-- **Runtime helpers**: `localstack-run.py` owns the LocalStack container lifecycle (image, memory limit, `SERVICES`, health, rollback); `localcloud-manage.rb` owns LocalCloud CLI/image updates and reinstall with YAML backup and rollback.
+- **Runtime helpers**: `floci-run.py` owns the Floci AWS/GCP container lifecycle (image, memory limit, disabled-service flags, health, data volumes, request log, rollback); `localstack-run.py` owns the LocalStack fallback; `localcloud-manage.rb` owns LocalCloud CLI/image updates with YAML backup and rollback.
 - **Keyboard**: a local `NSEvent` monitor routes keys to the Resource allocation, Project links, runtime management, logs, and reset overlays when open or to the main-window spatial navigation; focus rings and frame collection are implemented with SwiftUI preferences; dialogs/sheets use native controls and shortcuts.
 
 ## Project structure
 
 - **Language**: Swift (SwiftUI + AppKit), single module compiled with `swiftc`.
-- **Helpers**: Python 3 (LocalStack lifecycle) and Ruby (LocalCloud runtime lifecycle), system interpreters only.
-- **No external dependencies**: no SwiftPM, no Electron, no Node, no third-party macOS frameworks.
+- **Helpers**: Python 3 (`floci-run.py`, `localstack-run.py`) and Ruby (LocalCloud fallback runtime lifecycle), system interpreters only.
+- **No external dependencies**: no SwiftPM, no Electron, no Node, no third-party macOS frameworks. The emulator images are external Docker images (`floci/floci`, `floci/floci-gcp`, optional `agentcloud/localcloud`, `localstack/localstack`).
 - **Build target**: `arm64-apple-macos14.0`; ad-hoc signed, not notarized.
 
 ## Limitations
 
-- LocalCloud is proprietary preview software, free for individual developers and open-source projects (see <https://local.cloud/licensing/>); it is for development/testing, not production.
-- Compute Engine and Vertex AI are not emulated by LocalCloud (stub routes for SDK/Terraform wiring only). Cloud Run (Docker-backed) and GKE (metadata-only on the `lite` image) are opt-in via `localcloud start --services cloudrun,gke`; they are not in the default 23-service Cloud Lab config or its Resource allocation catalog.
-- LocalCloud's `lite` image excludes BigQuery ML, JavaScript UDFs, Cloud SQL `EXTERNAL_QUERY`, and real GKE clusters; use `localcloud start --full` (or pin a full-version tag in Cloud Lab) if you need those.
-- The `bq` CLI and `gcloud firestore` admin commands do not work against LocalCloud; use REST/SDKs/curl. BigQuery clients need the emulator endpoint plus anonymous credentials (see [Python SDKs and drop-in compatibility](#python-sdks-and-drop-in-compatibility) and <https://local.cloud/docs/sdk-examples/>).
-- Python SDK support is verified for core services by `sdk-smoke-test.py`; BigQuery and the REST facades (Secret Manager, KMS, Cloud Tasks, Cloud Scheduler) need explicit client options, and many GCP/AWS services (including Compute Engine, Vertex AI, RDS, ECS/EKS, CloudFront, Cognito, and Bedrock) are not emulated locally.
-- LocalStack is pinned to `4.14.0` because newer images may require a LocalStack account/auth token. Community 4.14.0 works without any account; some Pro services are unavailable.
-- LocalStack S3 state did not persist across container recreation in LocalStack Community 4.14.0 in local testing.
-- Recent activity is observational and in-memory: LocalStack and LocalCloud request logs are captured as they are produced (Firestore/Bigtable/Memorystore only as request-count deltas while the app is running), older events roll out of the 120-item cap, and resetting a cloud clears its feed. It is not a complete or durable audit log.
-- Project links only store URLs locally and open them in the default browser; Cloud Lab does not start your app process or verify that the URL is currently listening.
-- Per-service RAM values are budgets. Only BigQuery, Memorystore and Cloud SQL expose native per-service caps; other services share their cloud's container memory cap.
-- Emulators approximate real clouds. IAM, networking, quotas, and performance behavior differ; validate against real cloud before production.
-- macOS only, arm64 only; no light-mode-specific visual QA was performed (the UI uses system colors and adapts, but screenshots here are dark mode).
+- **Floci GCP is broader but not complete** - it provides 28 services across one port, including Cloud Run, GKE, Cloud SQL, Datastore, Firebase Auth, Eventarc, Cloud DNS, and BigQuery-on-DuckDB, but lacks Spanner, Memorystore, AlloyDB, Dataproc, Workflows, and Sheets; Bigtable is partial (admin instance creation returned `MethodNotImplemented` in testing). Cloud Functions/Cloud FTP/Compute Engine are control-plane only, Cloud Tasks tracks tasks without dispatch, Cloud Run/GKE/Cloud SQL/BigQuery use Docker sidecars, credentials are not cryptographically validated, IAM enforcement is opt-in and partial, and there is no real GCP console. Use the LocalCloud fallback for missing services.
+- **Floci AWS is large but fidelity varies** - 139 services are advertised, but some are stubs/metadata or control-plane emulations and Docker-backed services (Lambda, RDS, ECS, EKS, EC2, OpenSearch, etc.) need Docker and may pull images. IAM enforcement is off by default, credentials are dummy, and there is no AWS console; Cloud Lab is the UI. Floci's optional web-console sidecar is disabled. Floci's request log stores request/response bodies including secrets in `floci_aws_data`, so keep the lab local-only.
+- **Floci is per-cloud, not one container for everything** - Cloud Lab manages `floci/floci` (AWS) and `floci/floci-gcp` (GCP); Floci's Azure and OCI emulators are separate and not integrated here.
+- **LocalCloud fallback** - proprietary preview software, free for individual developers and open-source projects (see <https://local.cloud/licensing/>). Compute Engine and Vertex AI are stubs; the `lite` image excludes real GKE clusters, BigQuery ML, JavaScript UDFs, and Cloud SQL `EXTERNAL_QUERY`; Cloud Run/GKE are opt-in and not in the default 23-service config; the `bq` CLI and `gcloud firestore` admin commands do not work. Real IAM/networking/quotas/Console are not replicated.
+- **LocalStack fallback** - pinned to `4.14.0` because newer images may require a LocalStack account/auth token. Community 4.14.0 covers 35 services; RDS, ECS/EKS, ECR, CloudFront, Cognito, Athena, Glue, Bedrock, and SageMaker are absent, and S3 state did not persist across container recreation in our testing.
+- **Python SDK coverage** - verified for core Floci/LocalCloud/LocalStack workflows by `sdk-smoke-test.py`; BigQuery and REST facades need explicit client options, Floci KMS crypto works via plaintext gRPC, and Spanner/Bigtable/Memorystore SDKs require the LocalCloud fallback.
+- **Recent activity** - observational and in-memory; Floci GCP rows do not include status codes because its request log only records incoming method/path. The feed shows the latest 4 per cloud, keeps 120 events, clears a cloud's feed on provider switch/reset, and is not a durable audit log.
+- **Project links** - store URLs locally and open them in the default browser; Cloud Lab does not start your app process or verify that the URL is listening.
+- **Per-service RAM values are budgets** - Floci uses the cloud totals for container memory and maps disabled services to Floci's enabled flags; only LocalCloud applies native per-service caps (BigQuery, Memorystore, Cloud SQL). Other services share their cloud's container cap.
+- **Shared ports** - Floci and LocalStack both use `:4566`, so only one AWS runtime can run at a time; switching stops the other one.
+- **Emulators approximate real clouds** - IAM, networking, quotas, regions, and performance behavior differ; validate against real cloud before production.
+- **macOS only, arm64 only** - no light-mode-specific visual QA was performed (the UI uses system colors and adapts, but screenshots here are dark mode).
 
 ## Contributing
 

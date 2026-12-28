@@ -81,10 +81,13 @@ enum ActivityNames {
         "cloudsql": "Cloud SQL", "cloudfunctions": "Cloud Functions", "dataproc": "Dataproc",
         "alloydb": "AlloyDB", "logging": "Cloud Logging", "monitoring": "Cloud Monitoring",
         "cloudtasks": "Cloud Tasks", "cloudscheduler": "Cloud Scheduler", "workflows": "Workflows",
-        "kms": "KMS", "secretmanager": "Secret Manager", "cloudiam": "Cloud IAM",
-        "cloudresourcemanager": "Resource Manager", "serviceusage": "Service Usage",
-        "cloudbilling": "Billing", "sheets": "Sheets", "cloudrun": "Cloud Run", "gke": "GKE",
-        "compute": "Compute Engine", "vertexai": "Vertex AI"
+        "kms": "KMS", "secretmanager": "Secret Manager", "iam": "Cloud IAM", "cloudiam": "Cloud IAM",
+        "resourcemanager": "Resource Manager", "cloudresourcemanager": "Resource Manager",
+        "serviceusage": "Service Usage", "cloudbilling": "Cloud Billing", "sheets": "Sheets",
+        "cloudrun": "Cloud Run", "gke": "GKE", "compute": "Compute Engine", "vertexai": "Vertex AI",
+        "firebaseauth": "Firebase Auth", "iamcredentials": "IAM Credentials", "clouddns": "Cloud DNS",
+        "eventarc": "Eventarc", "kafka": "Managed Kafka", "sts": "STS", "billingbudgets": "Billing Budgets",
+        "datastore": "Datastore"
     ]
 
     static let aws: [String: String] = [
@@ -240,6 +243,7 @@ enum ActivityParser {
             verb = String(last[last.index(after: colon)...])
             parts[parts.count - 1] = String(last[..<colon])
         }
+        if parts.first?.lowercased() == "compute" { parts.removeFirst() }
         if parts.first?.lowercased() == "bigquery" { parts.removeFirst() }
         if let first = parts.first {
             let lower = first.lowercased()
@@ -585,6 +589,425 @@ enum ActivityParser {
     }
 }
 
+enum FlociActivityParser {
+    private static let gcpLineRegex = try! NSRegularExpression(
+        pattern: #"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})\s+.*?Incoming request: ([A-Z]+) ([^,\s]+)(?:, content-type=([^\s]+))?"#,
+        options: []
+    )
+
+    private static let targetServiceMap: [String: String] = [
+        "amazonsqs": "sqs", "amazonssm": "ssm", "amazonsns": "sns", "amazonec2": "ec2",
+        "amazonrds": "rds", "amazonecs": "ecs", "awsevents": "events",
+        "awsstepfunctions": "stepfunctions", "awsidentityandaccessmanagement": "iam",
+        "amazonkinesis": "kinesis", "trentservice": "kms", "awskms": "kms",
+        "logs_20140328": "logs", "graniteserviceversion20100801": "cloudwatch",
+        "amazoncognitoidentityprovider": "cognito", "amazoncognitoidentity": "cognitoidentity",
+        "awslambda": "lambda", "awsscheduler": "scheduler",
+        "amazonbedrockruntime": "bedrock-runtime", "amazonbedrock": "bedrock",
+        "amazonopensearchservice": "opensearch", "amazonelasticache": "elasticache",
+        "amazonroute53": "route53", "amazonrdsdata": "rds-data", "amazonapigateway": "apigateway",
+        "amazoncloudformation": "cloudformation", "amazonelasticmapreduce": "emr",
+        "amazonathena": "athena", "amazoncloudwatch": "cloudwatch",
+        "amazonec2containerservicev20141113": "ecs", "amazonelasticcontainerservice": "ecs",
+        "amazonaws": "aws", "awsdynamodbservice": "dynamodb", "dynamodb_20120810": "dynamodb"
+    ]
+
+    private static let versionServiceMap: [String: String] = [
+        "2011-06-15": "sts", "2010-03-31": "sns", "2016-11-15": "ec2",
+        "2010-05-15": "cloudformation", "2010-05-08": "iam", "2012-11-05": "sqs",
+        "2010-08-01": "cloudwatch", "2014-10-31": "elasticache", "2015-10-01": "rds",
+        "2015-02-01": "codebuild", "2016-09-29": "efs"
+    ]
+
+    // MARK: Floci GCP (plain INFO request log)
+
+    static func parseFlociGCPLogs(_ text: String) -> [ActivityEvent] {
+        var events: [ActivityEvent] = []
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, line.contains("Incoming request:") else { continue }
+            let ns = line as NSString
+            guard let match = gcpLineRegex.firstMatch(in: line, options: [], range: NSRange(location: 0, length: ns.length)) else { continue }
+            let timestampRaw = ns.substring(with: match.range(at: 1))
+            let method = ns.substring(with: match.range(at: 2)).uppercased()
+            let path = ns.substring(with: match.range(at: 3))
+            let contentType = match.range(at: 4).location == NSNotFound ? "" : ns.substring(with: match.range(at: 4)).lowercased()
+            let pathOnly = path.split(separator: "?").first.map(String.init) ?? path
+            if pathOnly.hasPrefix("/_floci") || pathOnly.hasPrefix("/health") || pathOnly.hasPrefix("/_floci-gcp") || pathOnly.hasPrefix("/q/") { continue }
+            let service = flociGCPService(path: path, contentType: contentType)
+            guard !service.isEmpty else { continue }
+            let proto = (contentType.contains("grpc") || pathOnly.hasPrefix("/google.")) ? "grpc" : "http"
+            let operation = ActivityParser.gcpOperationName(service: service, method: method, path: pathOnly, protocol: proto)
+            guard !operation.isEmpty else { continue }
+            let iso = timestampRaw
+                .replacingOccurrences(of: ",", with: ".")
+                .replacingOccurrences(of: " ", with: "T") + "Z"
+            guard let timestamp = ActivityDate.parse(iso) else { continue }
+            events.append(ActivityEvent(
+                id: "floci-gcp|\(timestampRaw)|\(method)|\(path)",
+                cloud: .gcp,
+                serviceID: service,
+                service: ActivityNames.gcpService(service),
+                operation: operation,
+                status: nil,
+                timestamp: timestamp,
+                detail: "\(method) \(pathOnly)"
+            ))
+        }
+        return events.sorted { $0.timestamp > $1.timestamp }
+    }
+
+    static func flociGCPService(path: String, contentType: String) -> String {
+        let clean = path.split(separator: "?").first.map(String.init) ?? path
+        let lower = clean.lowercased()
+        if lower.hasPrefix("/google.pubsub") { return "pubsub" }
+        if lower.hasPrefix("/google.firestore") { return "firestore" }
+        if lower.hasPrefix("/google.datastore") { return "datastore" }
+        if lower.hasPrefix("/google.cloud.secretmanager") { return "secretmanager" }
+        if lower.hasPrefix("/google.cloud.kms") { return "kms" }
+        if lower.hasPrefix("/google.cloud.tasks") { return "cloudtasks" }
+        if lower.hasPrefix("/google.cloud.scheduler") { return "cloudscheduler" }
+        if lower.hasPrefix("/google.cloud.functions") { return "cloudfunctions" }
+        if lower.hasPrefix("/google.iam") { return "cloudiam" }
+        if lower.hasPrefix("/google.storage") { return "gcs" }
+        if lower.hasPrefix("/google.bigtable") { return "bigtable" }
+        if lower.hasPrefix("/google.longrunning") || lower.hasPrefix("/google.cloud.location") { return "" }
+        if lower.contains("/storage/v1") || lower.hasPrefix("/upload/storage/") || lower.hasPrefix("/download/storage/") { return "gcs" }
+        if lower.hasPrefix("/bigquery/") || lower.contains("/bigquery/v2") { return "bigquery" }
+        if lower.hasPrefix("/compute/") || lower.contains("/compute.googleapis.com") { return "compute" }
+        if lower.hasPrefix("/container/") || lower.contains("/container.googleapis.com") { return "gke" }
+        if lower.hasPrefix("/run.googleapis.com") || (lower.hasPrefix("/v2/projects/") && (lower.contains("/services") || lower.contains("/jobs") || lower.contains("/workerpools") || lower.contains("/instances") || lower.contains("/revisions"))) { return "cloudrun" }
+        if lower.contains("/v2/projects/") && lower.contains("/functions") { return "cloudfunctions" }
+        if lower.hasPrefix("/v2/entries") || lower.contains("logging.googleapis.com") { return "logging" }
+        if lower.contains("monitoring.googleapis.com") || lower.contains("/timeseries") || lower.contains("/metricdescriptors") { return "monitoring" }
+        if lower.contains("eventarc.googleapis.com") || lower.contains("/triggers") { return "eventarc" }
+        if lower.contains("identitytoolkit") || lower.contains("firebase") { return "firebaseauth" }
+        if lower.contains("iamcredentials") || (lower.contains("/serviceaccounts/") && (lower.contains(":generateaccesstoken") || lower.contains(":signblob") || lower.contains(":signjwt") || lower.contains(":generateidtoken"))) { return "iamcredentials" }
+        if lower.contains("/serviceaccounts") || lower.contains("iam.googleapis.com") { return "cloudiam" }
+        if lower.hasPrefix("/v2/projects/") && lower.contains("/queues") { return "cloudtasks" }
+        if lower.hasPrefix("/v1/projects/") && lower.contains("/jobs") { return "cloudscheduler" }
+        if lower.contains("/secrets") { return "secretmanager" }
+        if lower.contains("/keyrings") || lower.contains("/cryptokeys") { return "kms" }
+        if lower.contains("/topics") || lower.contains("/subscriptions") || lower.contains("/snapshots") { return "pubsub" }
+        if lower.contains("/documents") || (lower.hasPrefix("/v1/projects/") && lower.contains("/databases/")) { return "firestore" }
+        if lower.hasPrefix("/v1/projects/") && (lower.contains(":lookup") || lower.contains(":runquery") || lower.contains(":allocateids")) { return "datastore" }
+        if lower.contains("clouddns") || lower.contains("/managedzones") { return "clouddns" }
+        if lower.contains("billingbudgets") { return "billingbudgets" }
+        if lower.contains("/billinginfo") || lower.contains("cloudbilling") { return "cloudbilling" }
+        if lower.hasPrefix("/v1/projects/") && lower.contains("/services") { return "serviceusage" }
+        if lower.hasPrefix("/v1/projects") && !lower.contains("/locations/") { return "resourcemanager" }
+        if lower.contains("managedkafka") || lower.contains("/kafka") { return "kafka" }
+        if lower == "/v1/token" || lower.contains("sts.googleapis.com") { return "sts" }
+        return lower.hasPrefix("/google.") ? "" : ""
+    }
+
+    // MARK: Floci AWS (HAR JSONL request log)
+
+    static func parseFlociAWSEvents(_ text: String) -> [ActivityEvent] {
+        var events: [ActivityEvent] = []
+        for rawLine in text.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty,
+                  let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let request = obj["request"] as? [String: Any] else { continue }
+            let timestampRaw = (obj["startedDateTime"] as? String) ?? ""
+            guard let timestamp = ActivityDate.parse(timestampRaw) else { continue }
+            let method = ((request["method"] as? String) ?? "GET").uppercased()
+            let urlString = (request["url"] as? String) ?? ""
+            guard let comps = URLComponents(string: urlString) else { continue }
+            let path = comps.path.isEmpty ? "/" : comps.path
+            let lowerPath = path.lowercased()
+            if lowerPath.hasPrefix("/_floci") || lowerPath.hasPrefix("/health") || lowerPath.hasPrefix("/_floci-gcp") || lowerPath.hasPrefix("/q/") { continue }
+            let headers = headerMap(request["headers"])
+            let queries = queryNames(request, components: comps)
+            let form = formFields(request, components: comps)
+            let status = intValue((obj["response"] as? [String: Any])?["status"]) ?? 0
+
+            var service = ""
+            var operation = ""
+            var target = headers["x-amz-target"] ?? ""
+
+            if let targetValue = headers["x-amz-target"], let dot = targetValue.firstIndex(of: ".") {
+                let prefix = String(targetValue[..<dot])
+                operation = String(targetValue[targetValue.index(after: dot)...])
+                service = awsServiceFromTarget(prefix)
+                target = targetValue
+            }
+            if operation.isEmpty, let action = form["action"] ?? queries["action"], !action.isEmpty {
+                operation = action
+                service = awsServiceFromVersion(form["version"] ?? queries["version"]) ?? "aws"
+                target = "Action=\(action)"
+            }
+            if operation.isEmpty {
+                let rest = awsRestOperation(method: method, path: path, queries: queries, headers: headers)
+                service = rest.service
+                operation = rest.operation
+            }
+            guard !service.isEmpty, !operation.isEmpty else { continue }
+            let display = service == "aws" ? "AWS" : ActivityNames.awsService(service)
+            let requestID = headers["x-amz-request-id"] ?? headers["x-amzn-requestid"] ?? ""
+            let id = requestID.isEmpty
+                ? "floci-aws|\(timestampRaw)|\(method)|\(path)|\(status)|\(target)|\(operation)"
+                : "floci-aws|\(requestID)"
+            events.append(ActivityEvent(
+                id: id,
+                cloud: .aws,
+                serviceID: service,
+                service: display,
+                operation: operation,
+                status: status,
+                timestamp: timestamp,
+                detail: "\(method) \(path)"
+            ))
+        }
+        return events.sorted { $0.timestamp > $1.timestamp }
+    }
+
+    private static func headerMap(_ raw: Any?) -> [String: String] {
+        var map: [String: String] = [:]
+        if let arr = raw as? [[String: Any]] {
+            for item in arr {
+                if let n = item["name"] as? String, let v = item["value"] as? String { map[n.lowercased()] = v }
+            }
+        }
+        return map
+    }
+
+    private static func queryNames(_ request: [String: Any], components: URLComponents?) -> [String: String] {
+        var map: [String: String] = [:]
+        if let items = request["queryString"] as? [[String: Any]] {
+            for item in items {
+                if let name = item["name"] as? String {
+                    map[name.lowercased()] = (item["value"] as? String) ?? ""
+                }
+            }
+        }
+        if map.isEmpty, let components, let items = components.queryItems {
+            for item in items { map[item.name.lowercased()] = item.value ?? "" }
+        }
+        return map
+    }
+
+    private static func formFields(_ request: [String: Any], components: URLComponents?) -> [String: String] {
+        var fields: [String: String] = [:]
+        if let postData = request["postData"] as? [String: Any], let text = postData["text"] as? String {
+            for pair in text.split(separator: "&") {
+                let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                guard let key = parts.first else { continue }
+                let rawValue = parts.count > 1 ? String(parts[1]) : ""
+                let value = rawValue.replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? rawValue
+                fields[String(key).lowercased()] = value
+            }
+        }
+        if let components, let items = components.queryItems {
+            for item in items where fields[item.name.lowercased()] == nil {
+                fields[item.name.lowercased()] = item.value ?? ""
+            }
+        }
+        return fields
+    }
+
+    private static func awsServiceFromTarget(_ prefix: String) -> String {
+        let lower = prefix.lowercased()
+        if let mapped = targetServiceMap[lower] { return mapped }
+        var value = lower
+        if value.hasPrefix("amazon") { value.removeFirst(6) }
+        else if value.hasPrefix("aws") { value.removeFirst(3) }
+        if let underscore = value.firstIndex(of: "_") { value = String(value[..<underscore]) }
+        if ActivityNames.aws[value] != nil { return value }
+        let normalized = value.replacingOccurrences(of: #"\d+$"#, with: "", options: .regularExpression)
+        if ActivityNames.aws[normalized] != nil { return normalized }
+        return normalized.isEmpty ? "aws" : normalized
+    }
+
+    private static func awsServiceFromVersion(_ version: String?) -> String? {
+        guard let version, !version.isEmpty else { return nil }
+        return versionServiceMap[version]
+    }
+
+    private static func awsRestOperation(method: String, path: String, queries: [String: String], headers: [String: String]) -> (service: String, operation: String) {
+        let lower = path.lowercased()
+        let segments = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        if lower.hasPrefix("/2015-03-31") || lower.hasPrefix("/2018-10-31") {
+            return ("lambda", lambdaOperation(method: method, segments: segments))
+        }
+        if lower.hasPrefix("/restapis") || lower.hasPrefix("/domainnames") || lower.hasPrefix("/vpclinks") {
+            return ("apigateway", genericRestOperation(method: method, segments: segments))
+        }
+        if lower.hasPrefix("/v2/apis") || lower.hasPrefix("/v2/domainnames") {
+            return ("apigatewayv2", genericRestOperation(method: method, segments: segments))
+        }
+        if lower.hasPrefix("/v2/email") {
+            return ("ses", genericRestOperation(method: method, segments: segments))
+        }
+        if lower.hasPrefix("/2020-05-31") {
+            return ("cloudfront", genericRestOperation(method: method, segments: segments))
+        }
+        if lower.hasPrefix("/2013-04-01") {
+            return ("route53", genericRestOperation(method: method, segments: segments))
+        }
+        if lower.contains("/opensearch/") || lower.hasPrefix("/2021-01-01/opensearch") {
+            return ("opensearch", genericRestOperation(method: method, segments: segments))
+        }
+        if lower.hasPrefix("/2015-02-01") || lower.hasPrefix("/2016-09-29") {
+            return ("codebuild", genericRestOperation(method: method, segments: segments))
+        }
+        return ("s3", s3Operation(method: method, path: path, queries: queries, headers: headers))
+    }
+
+    private static func lambdaOperation(method: String, segments: [String]) -> String {
+        guard segments.count >= 2 else { return genericRestOperation(method: method, segments: segments) }
+        let version = segments[0]
+        if version == "2015-03-31", segments[1] == "functions" {
+            if segments.count == 2 {
+                switch method { case "GET": return "ListFunctions"; case "POST": return "CreateFunction"; default: return "FunctionRequest" }
+            }
+            if segments.count == 3 {
+                switch method { case "GET": return "GetFunction"; case "DELETE": return "DeleteFunction"; case "PUT", "PATCH": return "UpdateFunction"; default: return "FunctionRequest" }
+            }
+            let tail = segments[3].lowercased()
+            switch tail {
+            case "invocations": return "Invoke"
+            case "code": return method == "PUT" ? "UpdateFunctionCode" : "GetFunctionCode"
+            case "configuration": return method == "PUT" ? "UpdateFunctionConfiguration" : "GetFunctionConfiguration"
+            case "concurrency": return method == "PUT" ? "PutFunctionConcurrency" : (method == "DELETE" ? "DeleteFunctionConcurrency" : "GetFunctionConcurrency")
+            case "policy": return method == "POST" ? "AddPermission" : (method == "DELETE" ? "RemovePermission" : "GetPolicy")
+            case "aliases": return method == "POST" ? "CreateAlias" : (method == "DELETE" ? "DeleteAlias" : (method == "PUT" ? "UpdateAlias" : "ListAliases"))
+            case "versions": return "ListVersionsByFunction"
+            case "tags": return "ListTags"
+            default: return genericRestOperation(method: method, segments: segments)
+            }
+        }
+        return genericRestOperation(method: method, segments: segments)
+    }
+
+    private static func genericRestOperation(method: String, segments: [String]) -> String {
+        let resource = segments.last(where: { seg in
+            seg.first?.isLetter == true && seg.allSatisfy { $0.isLetter || $0 == "_" }
+        }) ?? "Resource"
+        let singular = singularize(resource)
+        let verb: String
+        switch method {
+        case "GET": verb = "Get"
+        case "POST": verb = "Create"
+        case "PUT", "PATCH": verb = "Update"
+        case "DELETE": verb = "Delete"
+        default: verb = method.capitalized
+        }
+        return verb + singular
+    }
+
+    private static func singularize(_ value: String) -> String {
+        let lower = value.lowercased()
+        if lower.hasSuffix("ies"), value.count > 3 { return String(value.dropLast(3)) + "y" }
+        if lower.hasSuffix("sses") || lower.hasSuffix("ches") || lower.hasSuffix("shes") || lower.hasSuffix("xes") { return String(value.dropLast(2)) }
+        if lower.hasSuffix("s"), !lower.hasSuffix("ss"), value.count > 1 { return String(value.dropLast()) }
+        return value
+    }
+
+    static func s3Operation(method: String, path: String, queries: [String: String], headers: [String: String]) -> String {
+        let m = method.uppercased()
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        if parts.isEmpty { return m == "GET" ? "ListBuckets" : "BucketRequest" }
+        let hasObject = parts.count > 1
+        let q = Set(queries.keys.map { $0.lowercased() })
+        let queryValues = Dictionary(uniqueKeysWithValues: queries.map { ($0.key.lowercased(), $0.value) })
+
+        if let uploadID = queryValues["uploadid"], !uploadID.isEmpty {
+            switch m {
+            case "PUT": return headers["x-amz-copy-source"] != nil ? "UploadPartCopy" : "UploadPart"
+            case "POST": return "CompleteMultipartUpload"
+            case "DELETE": return "AbortMultipartUpload"
+            case "GET": return "ListParts"
+            default: return "MultipartRequest"
+            }
+        }
+        if q.contains("uploads") {
+            if hasObject { return m == "POST" ? "CreateMultipartUpload" : "MultipartRequest" }
+            return m == "GET" ? "ListMultipartUploads" : "MultipartRequest"
+        }
+        if q.contains("delete") && m == "POST" { return "DeleteObjects" }
+        if let sub = s3Subresource(method: m, queries: queries, hasObject: hasObject) { return sub }
+
+        if !hasObject {
+            switch m {
+            case "PUT": return "CreateBucket"
+            case "DELETE": return "DeleteBucket"
+            case "HEAD": return "HeadBucket"
+            case "GET":
+                if q.contains("versions") { return "ListObjectVersions" }
+                return queryValues["list-type"] == "2" ? "ListObjectsV2" : "ListObjects"
+            case "POST": return "BucketRequest"
+            default: return "BucketRequest"
+            }
+        }
+        if headers["x-amz-copy-source"] != nil && m == "PUT" { return "CopyObject" }
+        switch m {
+        case "GET": return "GetObject"
+        case "HEAD": return "HeadObject"
+        case "PUT": return "PutObject"
+        case "DELETE": return "DeleteObject"
+        case "POST":
+            if q.contains("restore") { return "RestoreObject" }
+            if q.contains("select") { return "SelectObjectContent" }
+            return "ObjectRequest"
+        default: return "ObjectRequest"
+        }
+    }
+
+    private static func s3Subresource(method: String, queries: [String: String], hasObject: Bool) -> String? {
+        let q = Set(queries.keys.map { $0.lowercased() })
+        let bucketMap: [(String, String)] = [
+            ("website", "BucketWebsite"), ("acl", "BucketAcl"), ("tagging", "BucketTagging"),
+            ("versioning", "BucketVersioning"), ("policy", "BucketPolicy"), ("policyStatus", "BucketPolicyStatus"),
+            ("cors", "BucketCors"), ("lifecycle", "BucketLifecycle"), ("encryption", "BucketEncryption"),
+            ("notification", "BucketNotification"), ("logging", "BucketLogging"), ("replication", "BucketReplication"),
+            ("accelerate", "BucketAccelerate"), ("requestpayment", "BucketRequestPayment"),
+            ("publicaccessblock", "BucketPublicAccessBlock"), ("ownershipcontrols", "BucketOwnershipControls"),
+            ("object-lock", "ObjectLockConfiguration"), ("location", "BucketLocation")
+        ]
+        if hasObject {
+            if q.contains("tagging") {
+                switch method { case "GET": return "GetObjectTagging"; case "PUT": return "PutObjectTagging"; case "DELETE": return "DeleteObjectTagging"; default: break }
+            }
+            if q.contains("acl") {
+                switch method { case "GET": return "GetObjectAcl"; case "PUT": return "PutObjectAcl"; default: break }
+            }
+            if q.contains("retention") {
+                switch method { case "GET": return "GetObjectRetention"; case "PUT": return "PutObjectRetention"; default: break }
+            }
+            if q.contains("legal-hold") {
+                switch method { case "GET": return "GetObjectLegalHold"; case "PUT": return "PutObjectLegalHold"; default: break }
+            }
+            if q.contains("torrent") && method == "GET" { return "GetObjectTorrent" }
+            if q.contains("attributes") && method == "GET" { return "GetObjectAttributes" }
+            return nil
+        }
+        let lowered = Dictionary(uniqueKeysWithValues: queries.map { ($0.key.lowercased(), $0.value) })
+        for (key, suffix) in bucketMap {
+            guard lowered[key] != nil else { continue }
+            if suffix == "BucketLocation" { return method == "GET" ? "GetBucketLocation" : "BucketRequest" }
+            if suffix == "BucketPolicyStatus" { return "GetBucketPolicyStatus" }
+            switch method {
+            case "GET": return "Get" + suffix
+            case "PUT": return "Put" + suffix
+            case "DELETE": return "Delete" + suffix
+            case "HEAD": return "Head" + suffix
+            default: return "Get" + suffix
+            }
+        }
+        return nil
+    }
+
+    private static func intValue(_ raw: Any?) -> Int? {
+        if let value = raw as? Int { return value }
+        if let value = raw as? NSNumber { return value.intValue }
+        if let value = raw as? String { return Int(value) }
+        return nil
+    }
+}
+
 enum ActivityProbe {
     static func localCloudProjectID() -> String {
         let config = "\(Shell.home)/.local/share/localcloud/localcloud.yaml"
@@ -604,25 +1027,41 @@ enum ActivityProbe {
     static func collect(env: [String: String], snapshot: Snapshot?) -> ActivitySample {
         var sample = ActivitySample()
         if snapshot?.gcp.state == .running {
-            let project = localCloudProjectID().addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? localCloudProjectID()
-            let requestsURL = "http://127.0.0.1:5380/requests?project=\(project)&limit=60"
-            let requestResult = Shell.run("curl", ["-fsS", "--max-time", "4", requestsURL], timeout: 6, env: env)
-            if requestResult.ok, let data = requestResult.out.data(using: .utf8) {
-                sample.events.append(contentsOf: ActivityParser.parseLocalCloudRequests(data))
-            }
-            let gcsResult = Shell.run("docker", ["exec", "localcloud", "sh", "-c", "tail -n 80 /var/log/localcloud/fake-gcs-server-stderr.log 2>/dev/null"], timeout: 6, env: env)
-            if gcsResult.ok {
-                sample.events.append(contentsOf: ActivityParser.parseGCSLog(gcsResult.out))
-            }
-            let servicesResult = Shell.run("curl", ["-fsS", "--max-time", "3", "http://127.0.0.1:5380/services"], timeout: 5, env: env)
-            if servicesResult.ok, let data = servicesResult.out.data(using: .utf8) {
-                sample.gcpServiceCounts = ActivityParser.parseServiceCounts(data)
+            switch snapshot?.gcp.provider ?? .floci {
+            case .floci:
+                let logsResult = Shell.run("docker", ["logs", "--tail", "300", "floci-gcp"], timeout: 8, env: env)
+                if logsResult.ok {
+                    sample.events.append(contentsOf: FlociActivityParser.parseFlociGCPLogs(logsResult.out + "\n" + logsResult.err))
+                }
+            case .localCloud:
+                let project = localCloudProjectID().addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? localCloudProjectID()
+                let requestsURL = "http://127.0.0.1:5380/requests?project=\(project)&limit=60"
+                let requestResult = Shell.run("curl", ["-fsS", "--max-time", "4", requestsURL], timeout: 6, env: env)
+                if requestResult.ok, let data = requestResult.out.data(using: .utf8) {
+                    sample.events.append(contentsOf: ActivityParser.parseLocalCloudRequests(data))
+                }
+                let gcsResult = Shell.run("docker", ["exec", "localcloud", "sh", "-c", "tail -n 80 /var/log/localcloud/fake-gcs-server-stderr.log 2>/dev/null"], timeout: 6, env: env)
+                if gcsResult.ok {
+                    sample.events.append(contentsOf: ActivityParser.parseGCSLog(gcsResult.out))
+                }
+                let servicesResult = Shell.run("curl", ["-fsS", "--max-time", "3", "http://127.0.0.1:5380/services"], timeout: 5, env: env)
+                if servicesResult.ok, let data = servicesResult.out.data(using: .utf8) {
+                    sample.gcpServiceCounts = ActivityParser.parseServiceCounts(data)
+                }
             }
         }
         if snapshot?.aws.state == .running, snapshot?.docker.reachable == true {
-            let logsResult = Shell.run("docker", ["logs", "--tail", "160", "localstack"], timeout: 8, env: env)
-            if logsResult.ok {
-                sample.events.append(contentsOf: ActivityParser.parseLocalStackLogs(logsResult.out + "\n" + logsResult.err))
+            switch snapshot?.aws.provider ?? .floci {
+            case .floci:
+                let logResult = Shell.run("docker", ["exec", "floci-aws", "sh", "-c", "tail -n 200 /app/data/floci-requests.jsonl 2>/dev/null"], timeout: 8, env: env)
+                if logResult.ok {
+                    sample.events.append(contentsOf: FlociActivityParser.parseFlociAWSEvents(logResult.out))
+                }
+            case .localStack:
+                let logsResult = Shell.run("docker", ["logs", "--tail", "160", "localstack"], timeout: 8, env: env)
+                if logsResult.ok {
+                    sample.events.append(contentsOf: ActivityParser.parseLocalStackLogs(logsResult.out + "\n" + logsResult.err))
+                }
             }
         }
         return sample
@@ -652,9 +1091,9 @@ struct RecentActivityCard: View {
             }
 
             HStack(alignment: .top, spacing: 16) {
-                ActivityColumn(cloud: .gcp, events: model.recentActivities(for: .gcp, limit: 4))
+                ActivityColumn(cloud: .gcp, providerName: model.gcp.provider.displayName, events: model.recentActivities(for: .gcp, limit: 4))
                 Divider().frame(height: 108)
-                ActivityColumn(cloud: .aws, events: model.recentActivities(for: .aws, limit: 4))
+                ActivityColumn(cloud: .aws, providerName: model.aws.provider.displayName, events: model.recentActivities(for: .aws, limit: 4))
             }
         }
         .padding(16)
@@ -678,6 +1117,7 @@ struct RecentActivityCard: View {
 
 struct ActivityColumn: View {
     let cloud: CloudKind
+    let providerName: String
     let events: [ActivityEvent]
 
     private var accent: Color {
@@ -688,7 +1128,7 @@ struct ActivityColumn: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Circle().fill(accent).frame(width: 7, height: 7)
-                Text("\(cloud.label) · \(cloud.runtimeName)")
+                Text("\(cloud.label) · \(providerName)")
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
@@ -784,5 +1224,35 @@ func activityFeedSelfTest() -> Bool {
     let countsJSON = #"{"services":[{"id":"firestore","request_count":7},{"id":"gcs","request_count":3}]}"#.data(using: .utf8)!
     let counts = ActivityParser.parseServiceCounts(countsJSON)
     guard counts["firestore"] == 7, counts["gcs"] == 3 else { return false }
+
+    let flociGCPLog = """
+    2026-12-28 17:37:49,439 INFO  [io.flo.gcp.lif.GrpcServerManager] Incoming request: POST /google.firestore.v1.Firestore/Commit, content-type=application/grpc
+    2026-12-28 17:37:49,472 INFO  [io.flo.gcp.lif.GrpcServerManager] Incoming request: POST /bigquery/v2/projects/floci-local/jobs?prettyPrint=false, content-type=application/json
+    2026-12-28 17:38:10,411 INFO  [io.flo.gcp.lif.GrpcServerManager] Incoming request: POST /v1/projects/floci-local/secrets?secretId=my-secret, content-type=application/json
+    2026-12-28 17:38:25,549 INFO  [io.flo.gcp.lif.GrpcServerManager] Incoming request: POST /v2/projects/floci-local/locations/us-central1/queues, content-type=application/json
+    2026-12-28 17:38:30,100 INFO  [io.flo.gcp.lif.GrpcServerManager] Incoming request: GET /_floci/health, content-type=null
+    2026-12-28 17:38:31,100 INFO  [io.flo.gcp.ser.s3.S3Service] stored object
+    """
+    let flociGCP = FlociActivityParser.parseFlociGCPLogs(flociGCPLog)
+    guard flociGCP.count == 4,
+          flociGCP.contains(where: { $0.service == "Firestore" && $0.operation == "Commit" }),
+          flociGCP.contains(where: { $0.service == "BigQuery" && $0.operation == "Query" }),
+          flociGCP.contains(where: { $0.service == "Secret Manager" && $0.operation == "CreateSecret" }),
+          flociGCP.contains(where: { $0.service == "Cloud Tasks" && $0.operation == "CreateQueue" }) else { return false }
+
+    let flociAWSLines = """
+    {"startedDateTime":"2026-12-28T17:47:53.111183405Z","time":1,"request":{"method":"PUT","url":"http://127.0.0.1:4566/bucket-name","headers":[],"queryString":[],"postData":{"text":""}},"response":{"status":200,"headers":[{"name":"x-amz-request-id","value":"REQCREATEBUCKET"}]}}
+    {"startedDateTime":"2026-12-28T17:47:53.114689983Z","time":1,"request":{"method":"PUT","url":"http://127.0.0.1:4566/bucket-name/a.txt","headers":[],"queryString":[],"postData":{"text":""}},"response":{"status":200,"headers":[{"name":"x-amz-request-id","value":"REQPUTOBJECT"}]}}
+    {"startedDateTime":"2026-12-28T17:47:53.126434715Z","time":0,"request":{"method":"GET","url":"http://127.0.0.1:4566/bucket-name/a.txt","headers":[],"queryString":[],"postData":{"text":""}},"response":{"status":200,"headers":[{"name":"x-amz-request-id","value":"REQGETOBJECT"}]}}
+    {"startedDateTime":"2026-12-28T17:47:53.129527627Z","time":0,"request":{"method":"GET","url":"http://127.0.0.1:4566/bucket-name?website","headers":[],"queryString":[{"name":"website","value":""}],"postData":{"text":""}},"response":{"status":404,"headers":[{"name":"x-amz-request-id","value":"REQGETWEBSITE"}]}}
+    {"startedDateTime":"2026-12-28T17:47:53.140669902Z","time":0,"request":{"method":"POST","url":"http://127.0.0.1:4566/","headers":[{"name":"X-Amz-Target","value":"AmazonSQS.SendMessage"}],"queryString":[],"postData":{"text":"{\\"QueueUrl\\":\\"x\\"}"}},"response":{"status":200,"headers":[{"name":"x-amzn-RequestId","value":"REQSQS"}]}}
+    """
+    let flociAWS = FlociActivityParser.parseFlociAWSEvents(flociAWSLines)
+    guard flociAWS.count == 5,
+          flociAWS.contains(where: { $0.service == "S3" && $0.operation == "CreateBucket" && $0.status == 200 }),
+          flociAWS.contains(where: { $0.service == "S3" && $0.operation == "PutObject" }),
+          flociAWS.contains(where: { $0.service == "S3" && $0.operation == "GetObject" }),
+          flociAWS.contains(where: { $0.service == "S3" && $0.operation == "GetBucketWebsite" && $0.failed }),
+          flociAWS.contains(where: { $0.service == "SQS" && $0.operation == "SendMessage" }) else { return false }
     return true
 }

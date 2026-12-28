@@ -1,59 +1,176 @@
 #!/usr/bin/env bash
-# Start/stop/status for LocalCloud (GCP) + LocalStack (AWS).
+# Start/stop/status for the active GCP runtime (Floci GCP or LocalCloud)
+# and the active AWS runtime (Floci or LocalStack).
 set -u
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$HOME/.local/bin:$PATH"
 
+provider() {
+  /usr/bin/python3 -c 'import json,sys
+try:
+    print(json.load(open(sys.argv[1])).get(sys.argv[2], sys.argv[3]))
+except Exception:
+    print(sys.argv[3])' "$ROOT/providers.json" "$1" "$2"
+}
+
+set_provider() {
+  /usr/bin/python3 -c 'import json,sys
+path, key, value = sys.argv[1:4]
+try:
+    doc = json.load(open(path))
+    if not isinstance(doc, dict): doc = {}
+except Exception:
+    doc = {}
+doc.setdefault("gcp", "floci-gcp")
+doc.setdefault("aws", "floci")
+doc[key] = value
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(doc, f, indent=2, sort_keys=True); f.write("\n")
+import os; os.replace(tmp, path)' "$ROOT/providers.json" "$1" "$2"
+}
+
 ensure_docker() {
   if docker info >/dev/null 2>&1; then return 0; fi
-  echo "Docker daemon not running; starting colima (with Rosetta for LocalCloud)..."
+  echo "Docker daemon not running; starting colima..."
   colima start --vz-rosetta --cpu 4 --memory 8 --disk 60 >/dev/null 2>&1
 }
 
-ensure_localstack() {
-  if /usr/bin/python3 "$ROOT/localstack-run.py" ensure; then
-    return 0
+start_aws() {
+  local p=$(provider aws floci)
+  if [ "$p" = "localstack" ]; then
+    if /usr/bin/python3 "$ROOT/localstack-run.py" ensure; then
+      echo "  LocalStack: running on http://127.0.0.1:4566"
+    else
+      echo "  LocalStack did not become ready; see: docker logs localstack"; return 1
+    fi
+  else
+    if /usr/bin/python3 "$ROOT/floci-run.py" aws ensure; then
+      echo "  Floci: running on http://127.0.0.1:4566"
+    else
+      echo "  Floci did not become ready; see: docker logs floci-aws"; return 1
+    fi
   fi
-  echo "  LocalStack did not become ready; see: docker logs localstack"
-  return 1
+}
+
+stop_aws() {
+  local p=$(provider aws floci)
+  if [ "$p" = "localstack" ]; then
+    docker stop localstack >/dev/null 2>&1 && echo "  LocalStack: stopped"
+  else
+    /usr/bin/python3 "$ROOT/floci-run.py" aws stop >/dev/null 2>&1 && echo "  Floci: stopped"
+  fi
+}
+
+start_gcp() {
+  local p=$(provider gcp floci-gcp)
+  if [ "$p" = "localcloud" ]; then
+    localcloud start --local-only --tail 0
+    echo "  LocalCloud: running on http://127.0.0.1:5380"
+  else
+    if /usr/bin/python3 "$ROOT/floci-run.py" gcp ensure; then
+      echo "  Floci GCP: running on http://127.0.0.1:4588"
+    else
+      echo "  Floci GCP did not become ready; see: docker logs floci-gcp"; return 1
+    fi
+  fi
+}
+
+stop_gcp() {
+  local p=$(provider gcp floci-gcp)
+  if [ "$p" = "localcloud" ]; then
+    localcloud stop 2>&1 | tail -1 >/dev/null
+    echo "  LocalCloud: stopped"
+  else
+    /usr/bin/python3 "$ROOT/floci-run.py" gcp stop >/dev/null 2>&1 && echo "  Floci GCP: stopped"
+  fi
+}
+
+status_aws() {
+  local p=$(provider aws floci)
+  local ok=0
+  if curl -fsS --max-time 2 http://127.0.0.1:4566/_floci/health >/dev/null 2>&1 || \
+     curl -fsS --max-time 2 http://127.0.0.1:4566/_localstack/health >/dev/null 2>&1; then
+    ok=1
+  fi
+  if [ "$ok" = "1" ]; then
+    echo "  ${p}: running http://127.0.0.1:4566"
+  else
+    echo "  ${p}: stopped"
+  fi
+}
+
+status_gcp() {
+  local p=$(provider gcp floci-gcp)
+  if [ "$p" = "localcloud" ]; then
+    echo "  LocalCloud:"
+    localcloud status 2>&1 | grep -E '^(Config|Data volume|URL|Services|\[OK\]|\[!!\])' | sed 's/^/    /' || true
+  else
+    if curl -fsS --max-time 2 http://127.0.0.1:4588/_floci/health >/dev/null 2>&1; then
+      echo "  Floci GCP: running http://127.0.0.1:4588"
+    else
+      echo "  Floci GCP: stopped"
+    fi
+  fi
+}
+
+cmd_switch() {
+  local cloud="${1:-}" target="${2:-}"
+  if [ "$cloud" != "gcp" ] && [ "$cloud" != "aws" ]; then
+    echo "Usage: $0 switch <gcp|aws> <floci-gcp|localcloud|floci|localstack>" >&2; exit 2
+  fi
+  local old
+  if [ "$cloud" = "gcp" ]; then
+    case "$target" in floci-gcp|localcloud) ;; *) echo "GCP target must be floci-gcp or localcloud" >&2; exit 2 ;; esac
+    old=$(provider gcp floci-gcp)
+  else
+    case "$target" in floci|localstack) ;; *) echo "AWS target must be floci or localstack" >&2; exit 2 ;; esac
+    old=$(provider aws floci)
+  fi
+  ensure_docker || { echo "Could not start Docker (colima)."; exit 1; }
+  if [ "$old" != "$target" ]; then
+    if [ "$cloud" = "gcp" ]; then
+      echo "Stopping GCP runtime ($old)..."; stop_gcp
+      set_provider gcp "$target"
+      echo "Starting GCP runtime ($target)..."; start_gcp
+    else
+      echo "Stopping AWS runtime ($old)..."; stop_aws
+      set_provider aws "$target"
+      echo "Starting AWS runtime ($target)..."; start_aws
+    fi
+  else
+    echo "$cloud is already set to $target"
+  fi
+  echo "Run: source $ROOT/env.sh"
 }
 
 cmd_start() {
   ensure_docker || { echo "Could not start Docker (colima)."; exit 1; }
-  echo "AWS (LocalStack):"
-  if ensure_localstack; then
-    echo "  localstack: running on http://127.0.0.1:4566"
-  fi
-  echo "GCP (LocalCloud):"
-  localcloud start --local-only --tail 0
+  echo "AWS ($(provider aws floci)):"
+  start_aws || true
+  echo "GCP ($(provider gcp floci-gcp)):"
+  start_gcp || true
   echo
   echo "Now run: source $ROOT/env.sh"
 }
 
 cmd_stop() {
-  echo "Stopping GCP (LocalCloud)..."
-  localcloud stop 2>&1 | tail -2
+  echo "Stopping GCP ($(provider gcp floci-gcp))..."; stop_gcp
   if docker info >/dev/null 2>&1; then
-    echo "Stopping AWS (LocalStack)..."
-    docker stop localstack >/dev/null 2>&1 && echo "  localstack: stopped"
+    echo "Stopping AWS ($(provider aws floci))..."; stop_aws
   fi
 }
 
 cmd_status() {
-  echo "AWS (LocalStack):"
-  if curl -fsS --max-time 2 http://127.0.0.1:4566/_localstack/health >/dev/null 2>&1; then
-    echo "  running http://127.0.0.1:4566"
-  else
-    echo "  stopped"
-  fi
-  echo "GCP (LocalCloud):"
-  localcloud status 2>&1 | grep -E '^(Config|Data volume|URL|Services|\[OK\]|\[!!\])' || true
+  echo "AWS ($(provider aws floci)):"; status_aws
+  echo "GCP ($(provider gcp floci-gcp)):"; status_gcp
 }
 
 case "${1:-}" in
   start) cmd_start ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
-  *) echo "Usage: $0 {start|stop|status}" >&2; exit 2 ;;
+  switch) shift; cmd_switch "$@" ;;
+  *) echo "Usage: $0 {start|stop|status|switch <gcp|aws> <runtime>}" >&2; exit 2 ;;
 esac

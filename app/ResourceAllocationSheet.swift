@@ -339,7 +339,7 @@ struct ResourceAllocationSheet: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Resource allocation")
                     .font(.system(size: 16, weight: .semibold))
-                Text("Per-service RAM budgets for LocalCloud and LocalStack. Applied values restart running clouds; data is kept.")
+                Text("Per-service RAM budgets for the GCP and AWS runtimes. Floci uses the totals for its containers and disables matching services; LocalCloud/LocalStack also use per-service switches and native caps. Applied values restart running clouds; data is kept.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -645,7 +645,7 @@ struct ResourceAllocationSheet: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(validationIssue != nil || model.busy)
-            .help("Saves the allocation and restarts LocalCloud and LocalStack if they are running. Data is preserved. Shortcut: ⌘↩")
+            .help("Saves the allocation and restarts the active GCP and AWS runtimes if they are running. Data is preserved. Shortcut: ⌘↩")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)

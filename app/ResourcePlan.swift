@@ -573,8 +573,10 @@ enum ResourceStore {
         }
     }
 
-    static func apply(plan: ResourcePlan, env: [String: String]) -> String? {
-        if let err = updateLocalCloudYAML(plan: plan, env: env) { return err }
+    static func apply(plan: ResourcePlan, env: [String: String], gcpProvider: GCPRuntime = .floci) -> String? {
+        if gcpProvider == .localCloud {
+            if let err = updateLocalCloudYAML(plan: plan, env: env) { return err }
+        }
         return save(plan)
     }
 }

@@ -8,6 +8,7 @@ resources.json
 runtimes.json
 localcloud-catalog.json
 projects.json
+providers.json
 terminal.command
 *.bak
 *.tmp

@@ -190,6 +190,7 @@ struct ServiceChip: Identifiable {
 }
 
 struct LocalCloudStatus {
+    var provider: GCPRuntime = .floci
     var installed = false
     var state: ComponentState = .unknown
     var gatewayUp = false
@@ -205,6 +206,7 @@ struct LocalCloudStatus {
 }
 
 struct LocalStackStatus {
+    var provider: AWSRuntime = .floci
     var installed = false
     var containerExists = false
     var state: ComponentState = .unknown
@@ -240,14 +242,32 @@ enum Probe {
         ("KMS", "kms"), ("Secrets", "secretsmanager")
     ]
 
-    static func collect(env: [String: String] = Shell.env()) -> Snapshot {
+    static let flociGcpChipDefs: [(String, String)] = [
+        ("GCS", "gcs"), ("Pub/Sub", "pubsub"), ("Firestore", "firestore"), ("BigQuery", "bigquery"),
+        ("Cloud SQL", "cloudsql"), ("Cloud Run", "cloudrun"), ("GKE", "gke"), ("Cloud Functions", "cloudfunctions"),
+        ("Cloud Tasks", "cloudtasks"), ("Scheduler", "scheduler"), ("Secret Manager", "secretmanager"),
+        ("KMS", "kms"), ("Logging", "logging"), ("Monitoring", "monitoring"), ("IAM", "iam"),
+        ("Datastore", "datastore"), ("Eventarc", "eventarc"), ("Firebase Auth", "firebaseauth"),
+        ("Cloud DNS", "clouddns"), ("Compute", "compute")
+    ]
+
+    static let flociAWSChipDefs: [(String, String)] = [
+        ("S3", "s3"), ("DynamoDB", "dynamodb"), ("SQS", "sqs"), ("SNS", "sns"),
+        ("Lambda", "lambda"), ("API Gateway", "apigateway"), ("Cognito", "cognito-idp"), ("IAM", "iam"),
+        ("EC2", "ec2"), ("ECS", "ecs"), ("EKS", "eks"), ("RDS", "rds"),
+        ("CloudFormation", "cloudformation"), ("EventBridge", "events"), ("KMS", "kms"),
+        ("Secrets", "secretsmanager"), ("SSM", "ssm"), ("CloudFront", "cloudfront"),
+        ("Step Functions", "states"), ("Athena", "athena"), ("Glue", "glue"), ("Bedrock", "bedrock")
+    ]
+
+    static func collect(env: [String: String] = Shell.env(), gcpProvider: GCPRuntime = .floci, awsProvider: AWSRuntime = .floci) -> Snapshot {
         let colima = collectColima(env: env)
         let docker = collectDocker(env: env, colima: colima)
         var snap = Snapshot()
         snap.colima = colima
         snap.docker = docker
-        snap.gcp = collectGCP(env: env, colima: colima, docker: docker)
-        snap.aws = collectAWS(env: env, docker: docker)
+        snap.gcp = collectGCP(env: env, colima: colima, docker: docker, provider: gcpProvider)
+        snap.aws = collectAWS(env: env, docker: docker, provider: awsProvider)
         return snap
     }
 
@@ -314,8 +334,16 @@ enum Probe {
         return s
     }
 
-    static func collectGCP(env: [String: String], colima: ColimaStatus, docker: DockerStatus) -> LocalCloudStatus {
+    static func collectGCP(env: [String: String], colima: ColimaStatus, docker: DockerStatus, provider: GCPRuntime = .floci) -> LocalCloudStatus {
+        if provider == .floci {
+            return collectFlociGCP(env: env, colima: colima, docker: docker)
+        }
+        return collectLocalCloudGCP(env: env, colima: colima, docker: docker)
+    }
+
+    private static func collectLocalCloudGCP(env: [String: String], colima: ColimaStatus, docker: DockerStatus) -> LocalCloudStatus {
         var s = LocalCloudStatus()
+        s.provider = .localCloud
         s.installed = FileManager.default.isExecutableFile(atPath: "\(Shell.home)/.local/bin/localcloud")
         s.chips = gcpChipDefs.map { ServiceChip(name: $0.0, port: $0.1, sublabel: ":\($0.1)", open: false) }
 
@@ -391,8 +419,105 @@ enum Probe {
         return s
     }
 
-    static func collectAWS(env: [String: String], docker: DockerStatus) -> LocalStackStatus {
+    private static func collectFlociGCP(env: [String: String], colima: ColimaStatus, docker: DockerStatus) -> LocalCloudStatus {
+        var s = LocalCloudStatus()
+        s.provider = .floci
+        s.chips = flociGcpChipDefs.map { ServiceChip(name: $0.0, port: 4588, sublabel: "", open: false) }
+        s.installed = colima.installed || docker.reachable
+
+        guard docker.reachable else {
+            s.state = .blocked
+            s.detail = "Docker is not running. Start Colima, then start Floci GCP."
+            return s
+        }
+
+        let r = Shell.run("docker", ["inspect", "floci-gcp"], timeout: 10, env: env)
+        guard r.ok, let data = r.out.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let container = arr.first else {
+            s.state = .stopped
+            s.detail = "Container not created yet. Press Start to create it."
+            return s
+        }
+
+        let state = container["State"] as? [String: Any] ?? [:]
+        let containerStatus = (state["Status"] as? String ?? "").lowercased()
+        s.containerHealth = ((state["Health"] as? [String: Any])?["Status"] as? String ?? "").lowercased()
+        s.exitCode = state["ExitCode"] as? Int ?? 0
+        s.oomKilled = state["OOMKilled"] as? Bool ?? false
+        s.finishedAt = state["FinishedAt"] as? String ?? ""
+        let config = container["Config"] as? [String: Any] ?? [:]
+        s.image = config["Image"] as? String ?? ""
+
+        if containerStatus == "running" {
+            let up = portOpen(4588)
+            let hr = Shell.run("curl", ["-fsS", "--max-time", "2", "http://127.0.0.1:4588/_floci/health"], timeout: 4, env: env)
+            var available = Set<String>()
+            var healthStatus = ""
+            var version = ""
+            if hr.ok, let d = hr.out.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                healthStatus = (obj["status"] as? String ?? "").lowercased()
+                version = obj["version"] as? String ?? ""
+                if let services = obj["services"] as? [String: Any] {
+                    for (key, raw) in services {
+                        let stateText: String
+                        if let text = raw as? String {
+                            stateText = text.lowercased()
+                        } else if let dict = raw as? [String: Any], let text = dict["status"] as? String {
+                            stateText = text.lowercased()
+                        } else {
+                            stateText = ""
+                        }
+                        if stateText == "running" || stateText == "available" || stateText == "enabled" || stateText == "up" {
+                            available.insert(key)
+                        }
+                    }
+                }
+            }
+            if version.isEmpty {
+                let parts = s.image.split(separator: ":")
+                version = parts.count > 1 ? String(parts.last!) : ""
+            }
+            s.version = version
+            s.gatewayUp = up
+            if up && hr.ok && healthStatus == "up" {
+                s.state = .running
+                s.serviceCount = available.isEmpty ? 28 : available.count
+                s.detail = "\(s.serviceCount) services ready · Floci GCP \(version.isEmpty ? "" : "v\(version)") · :4588\n\(s.image)"
+                s.chips = flociGcpChipDefs.map { ServiceChip(name: $0.0, port: 4588, sublabel: "", open: available.contains($0.1)) }
+            } else {
+                s.state = .starting
+                s.detail = "Container is up · waiting for Floci GCP health on :4588\n\(s.image)"
+            }
+        } else if containerStatus == "restarting" {
+            s.state = .starting
+            s.detail = "Container is restarting…\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        } else if s.oomKilled || (s.exitCode ?? 0) != 0 {
+            s.state = .error
+            s.detail = "\(s.oomKilled ? "Killed (out of memory)" : "Exited with code \(s.exitCode ?? 0)") · data persists · see logs\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        } else {
+            s.state = .stopped
+            s.detail = "Stopped · data persists\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        }
+        return s
+    }
+
+    static func collectAWS(env: [String: String], docker: DockerStatus, provider: AWSRuntime = .floci) -> LocalStackStatus {
+        if provider == .floci {
+            return collectFlociAWS(env: env, docker: docker)
+        }
+        return collectLocalStackAWS(env: env, docker: docker)
+    }
+
+    private static func collectLocalStackAWS(env: [String: String], docker: DockerStatus) -> LocalStackStatus {
         var s = LocalStackStatus()
+        s.provider = .localStack
         func closedChips() -> [ServiceChip] {
             awsChipDefs.map { ServiceChip(name: $0.0, port: 4566, sublabel: "", open: false) }
         }
@@ -481,6 +606,95 @@ enum Probe {
         return s
     }
 
+    private static func collectFlociAWS(env: [String: String], docker: DockerStatus) -> LocalStackStatus {
+        var s = LocalStackStatus()
+        s.provider = .floci
+        s.chips = flociAWSChipDefs.map { ServiceChip(name: $0.0, port: 4566, sublabel: "", open: false) }
+
+        guard docker.reachable else {
+            s.state = .blocked
+            s.detail = "Docker is not running. Start Colima, then start Floci."
+            return s
+        }
+
+        let r = Shell.run("docker", ["inspect", "floci-aws"], timeout: 10, env: env)
+        guard r.ok, let data = r.out.data(using: .utf8),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              let container = arr.first else {
+            s.state = .stopped
+            s.detail = "Container not created yet. Press Start to create it."
+            return s
+        }
+
+        s.containerExists = true
+        s.installed = true
+        let state = container["State"] as? [String: Any] ?? [:]
+        let containerStatus = (state["Status"] as? String ?? "").lowercased()
+        s.containerHealth = ((state["Health"] as? [String: Any])?["Status"] as? String ?? "").lowercased()
+        s.exitCode = state["ExitCode"] as? Int ?? 0
+        s.oomKilled = state["OOMKilled"] as? Bool ?? false
+        s.finishedAt = state["FinishedAt"] as? String ?? ""
+        let config = container["Config"] as? [String: Any] ?? [:]
+        s.image = config["Image"] as? String ?? ""
+
+        if containerStatus == "running" {
+            let up = portOpen(4566)
+            let hr = Shell.run("curl", ["-fsS", "--max-time", "2", "http://127.0.0.1:4566/_floci/health"], timeout: 4, env: env)
+            var available = Set<String>()
+            var healthStatus = ""
+            var version = ""
+            if hr.ok, let d = hr.out.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                healthStatus = (obj["status"] as? String ?? "").lowercased()
+                version = obj["version"] as? String ?? ""
+                if let services = obj["services"] as? [String: Any] {
+                    for (key, raw) in services {
+                        let stateText: String
+                        if let text = raw as? String {
+                            stateText = text.lowercased()
+                        } else if let dict = raw as? [String: Any], let text = dict["status"] as? String {
+                            stateText = text.lowercased()
+                        } else {
+                            stateText = ""
+                        }
+                        if stateText == "running" || stateText == "available" || stateText == "enabled" || stateText == "up" {
+                            available.insert(key)
+                        }
+                    }
+                }
+            }
+            if version.isEmpty {
+                let parts = s.image.split(separator: ":")
+                version = parts.count > 1 ? String(parts.last!) : ""
+            }
+            s.version = version
+            if up && hr.ok && healthStatus == "up" {
+                s.state = .running
+                s.availableServices = available.count
+                s.detail = "\(s.availableServices) services available · Floci v\(version) · :4566\n\(s.image)"
+                s.chips = flociAWSChipDefs.map { ServiceChip(name: $0.0, port: 4566, sublabel: "", open: available.contains($0.1)) }
+            } else {
+                s.state = .starting
+                s.detail = "Container is up · waiting for Floci health on :4566\n\(s.image)"
+            }
+        } else if containerStatus == "restarting" {
+            s.state = .starting
+            s.detail = "Container is restarting…\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        } else if s.oomKilled || s.exitCode != 0 {
+            s.state = .error
+            s.detail = "\(s.oomKilled ? "Killed (out of memory)" : "Exited with code \(s.exitCode)") · data persists · see logs\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        } else {
+            s.state = .stopped
+            s.detail = "Stopped · data persists\n\(s.image)"
+            let parts = s.image.split(separator: ":")
+            s.version = parts.count > 1 ? String(parts.last!) : ""
+        }
+        return s
+    }
+
     static func describe(_ snap: Snapshot) -> String {
         var lines: [String] = []
         lines.append("colima: \(snap.colima.running ? "running" : "stopped") installed=\(snap.colima.installed) | \(snap.colima.detail)")
@@ -547,22 +761,24 @@ enum ProblemScan {
         if snap.gcp.state == .error {
             let code = snap.gcp.exitCode ?? 0
             let stamp = snap.gcp.finishedAt.isEmpty ? String(code) : snap.gcp.finishedAt
+            let name = snap.gcp.provider.displayName
             result.problems.append(Problem(
                 id: "gcp-crashed-\(stamp)",
-                title: snap.gcp.oomKilled ? "LocalCloud was killed (out of memory)" : "LocalCloud crashed with exit code \(code)",
-                detail: "The LocalCloud container stopped on its own. Showing its last output.",
-                target: .localCloud,
+                title: snap.gcp.oomKilled ? "\(name) was killed (out of memory)" : "\(name) crashed with exit code \(code)",
+                detail: "The \(name) container stopped on its own. Showing its last output.",
+                target: .gcp(snap.gcp.provider),
                 staticText: nil
             ))
         }
 
         if snap.aws.state == .error {
             let stamp = snap.aws.finishedAt.isEmpty ? String(snap.aws.exitCode) : snap.aws.finishedAt
+            let name = snap.aws.provider.displayName
             result.problems.append(Problem(
                 id: "aws-crashed-\(stamp)",
-                title: snap.aws.oomKilled ? "LocalStack was killed (out of memory)" : "LocalStack crashed with exit code \(snap.aws.exitCode)",
-                detail: "The LocalStack container stopped on its own. Showing its last output.",
-                target: .localStack,
+                title: snap.aws.oomKilled ? "\(name) was killed (out of memory)" : "\(name) crashed with exit code \(snap.aws.exitCode)",
+                detail: "The \(name) container stopped on its own. Showing its last output.",
+                target: .aws(snap.aws.provider),
                 staticText: nil
             ))
         }
@@ -570,11 +786,12 @@ enum ProblemScan {
         if snap.gcp.installed && snap.gcp.state == .starting,
            let seconds = elapsed("gcp-stuck", active: true, grace: startGrace) {
             let health = snap.gcp.containerHealth.isEmpty ? "unknown" : snap.gcp.containerHealth
+            let name = snap.gcp.provider.displayName
             result.problems.append(Problem(
                 id: "gcp-stuck",
-                title: "LocalCloud is not ready",
-                detail: "Still starting after \(Int(seconds))s · container health: \(health) · gateway :5380 is not answering.",
-                target: .localCloud,
+                title: "\(name) is not ready",
+                detail: "Still starting after \(Int(seconds))s · container health: \(health) · endpoint :\(snap.gcp.provider.port) is not answering.",
+                target: .gcp(snap.gcp.provider),
                 staticText: nil
             ))
         }
@@ -582,11 +799,12 @@ enum ProblemScan {
         if snap.aws.containerExists && snap.aws.state == .starting,
            let seconds = elapsed("aws-stuck", active: true, grace: startGrace) {
             let health = snap.aws.containerHealth.isEmpty ? "unknown" : snap.aws.containerHealth
+            let name = snap.aws.provider.displayName
             result.problems.append(Problem(
                 id: "aws-stuck",
-                title: "LocalStack is not ready",
-                detail: "Still starting after \(Int(seconds))s · container health: \(health) · API :4566 is not answering.",
-                target: .localStack,
+                title: "\(name) is not ready",
+                detail: "Still starting after \(Int(seconds))s · container health: \(health) · endpoint :\(snap.aws.provider.port) is not answering.",
+                target: .aws(snap.aws.provider),
                 staticText: nil
             ))
         }
@@ -609,7 +827,7 @@ func problemScanSelfTest() -> Bool {
     guard r.problems.isEmpty else { return false }
 
     r = ProblemScan.run(snap, transient: r.transient, now: t0.addingTimeInterval(46))
-    guard r.problems.contains(where: { $0.id == "gcp-stuck" && $0.target == .localCloud }) else { return false }
+    guard r.problems.contains(where: { $0.id == "gcp-stuck" && $0.target == .gcp(.floci) }) else { return false }
 
     snap.gcp.state = .running
     r = ProblemScan.run(snap, transient: r.transient, now: t0.addingTimeInterval(50))
@@ -620,7 +838,7 @@ func problemScanSelfTest() -> Bool {
     snap.aws.exitCode = 137
     snap.aws.finishedAt = "2026-01-01T00:00:00Z"
     r = ProblemScan.run(snap, transient: [:], now: t0)
-    guard r.problems.contains(where: { $0.id.hasPrefix("aws-crashed-") && $0.target == .localStack }) else { return false }
+    guard r.problems.contains(where: { $0.id.hasPrefix("aws-crashed-") && $0.target == .aws(.floci) }) else { return false }
 
     snap.docker.reachable = false
     r = ProblemScan.run(snap, transient: [:], now: t0)
@@ -645,20 +863,42 @@ func problemScanSelfTest() -> Bool {
 typealias CommandStep = (exe: String, args: [String], timeout: TimeInterval)
 
 enum Scripts {
-    static func terminalLauncher(root: String) -> String {
+    static func terminalLauncher(root: String, awsLabel: String, gcpLabel: String, gcpPort: Int) -> String {
         """
         #!/bin/zsh
         # Interactive shell with the local emulator environment loaded (Cloud Lab "New terminal").
         \(Shell.envSourceCommand) || exit 1
-        echo "Cloud Lab shell: AWS -> LocalStack http://127.0.0.1:4566 · GCP -> LocalCloud http://127.0.0.1:5380"
+        echo "Cloud Lab shell: AWS -> \(awsLabel) http://127.0.0.1:4566 · GCP -> \(gcpLabel) http://127.0.0.1:\(gcpPort)"
         echo "Run 'exit' to leave the emulator environment."
         exec /bin/zsh -i
         """
     }
 }
 
-enum ResetTarget {
-    case localCloud, localStack
+enum ResetTarget: Equatable {
+    case gcp(GCPRuntime), aws(AWSRuntime)
+
+    var title: String {
+        switch self {
+        case .gcp(.localCloud): return "Reset LocalCloud project data?"
+        case .gcp(.floci): return "Reset Floci GCP data?"
+        case .aws(.localStack): return "Reset LocalStack data?"
+        case .aws(.floci): return "Reset Floci data?"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .gcp(.localCloud):
+            return "Replaces the local-gcp-project buckets, topics, tables, and databases with a fresh seeded project. The container and its Docker volume stay. This cannot be undone."
+        case .gcp(.floci):
+            return "Removes the floci-gcp container and deletes its floci_gcp_data volume, including all buckets, topics, documents, tables, and secrets. Next Start creates a fresh Floci GCP. This cannot be undone."
+        case .aws(.localStack):
+            return "Removes the localstack container and deletes its localstack_data volume, including all buckets, tables, queues, and functions. Next Start creates a fresh LocalStack. This cannot be undone."
+        case .aws(.floci):
+            return "Removes the floci-aws container and deletes its floci_aws_data volume, including all buckets, tables, queues, functions, and request logs. Next Start creates a fresh Floci. This cannot be undone."
+        }
+    }
 }
 
 // MARK: - App model
@@ -666,6 +906,9 @@ enum ResetTarget {
 @MainActor
 final class AppModel: ObservableObject {
     @Published var snapshot: Snapshot?
+    @Published var gcpProvider: GCPRuntime = .floci
+    @Published var awsProvider: AWSRuntime = .floci
+    private var providerConfig = ProviderConfig()
     private var refreshing = false
     @Published var showGCPServices = false
     @Published var showAWSServices = false
@@ -711,6 +954,10 @@ final class AppModel: ObservableObject {
     let env = Shell.env()
 
     init() {
+        let loaded = ProviderStore.load()
+        providerConfig = loaded
+        gcpProvider = loaded.gcp
+        awsProvider = loaded.aws
         projects = ProjectLinkStore.load()
         refresh()
         timer = Timer.publish(every: 2.5, on: .main, in: .common)
@@ -752,17 +999,19 @@ final class AppModel: ObservableObject {
 
     var versionsText: String {
         var parts: [String] = []
-        if !gcp.version.isEmpty { parts.append("LocalCloud \(gcp.version)") }
-        if !aws.version.isEmpty { parts.append("LocalStack \(aws.version)") }
+        if !gcp.version.isEmpty { parts.append("\(gcpProvider.displayName) \(gcp.version)") }
+        if !aws.version.isEmpty { parts.append("\(awsProvider.displayName) \(aws.version)") }
         return parts.joined(separator: "  ·  ")
     }
 
     func refresh() {
         guard !refreshing, !busy else { return }
         refreshing = true
+        let gcpProvider = self.gcpProvider
+        let awsProvider = self.awsProvider
         let env = self.env
         DispatchQueue.global(qos: .userInitiated).async {
-            let snap = Probe.collect(env: env)
+            let snap = Probe.collect(env: env, gcpProvider: gcpProvider, awsProvider: awsProvider)
             DispatchQueue.main.async {
                 self.snapshot = snap
                 self.refreshing = false
@@ -1152,6 +1401,24 @@ final class AppModel: ObservableObject {
         step("/usr/bin/python3", ["\(Shell.projectRoot)/localstack-run.py", mode] + extra, timeout)
     }
 
+    private func flociRunStep(_ cloud: String, _ mode: String, extra: [String] = [], timeout: TimeInterval = 180) -> CommandStep {
+        step("/usr/bin/python3", ["\(Shell.projectRoot)/floci-run.py", cloud, mode] + extra, timeout)
+    }
+
+    func runtimeDisplayName(for cloud: CloudKind) -> String {
+        switch cloud {
+        case .gcp: return gcpProvider.displayName
+        case .aws: return awsProvider.displayName
+        }
+    }
+
+    func runtimeRole(for cloud: CloudKind) -> String {
+        switch cloud {
+        case .gcp: return gcpProvider.roleLabel
+        case .aws: return awsProvider.roleLabel
+        }
+    }
+
     private func perform(_ label: String, steps: [CommandStep], ignoreFailure: Bool = false, doneMessage: String? = nil) {
         guard !busy else { return }
         if steps.isEmpty {
@@ -1208,44 +1475,116 @@ final class AppModel: ObservableObject {
 
     // GCP actions
     func startGCP() {
-        perform("Start LocalCloud", steps: colimaStartSteps() + [step("localcloud", ["start", "--local-only", "--tail", "0"], 300)])
+        switch gcpProvider {
+        case .localCloud:
+            perform("Start LocalCloud", steps: colimaStartSteps() + [step("localcloud", ["start", "--local-only", "--tail", "0"], 300)])
+        case .floci:
+            perform("Start Floci GCP", steps: colimaStartSteps() + [flociRunStep("gcp", "ensure")])
+        }
     }
 
     func stopGCP() {
-        perform("Stop LocalCloud", steps: [step("localcloud", ["stop"], 90)])
+        switch gcpProvider {
+        case .localCloud:
+            perform("Stop LocalCloud", steps: [step("localcloud", ["stop"], 90)])
+        case .floci:
+            perform("Stop Floci GCP", steps: [flociRunStep("gcp", "stop", timeout: 90)])
+        }
     }
 
     func restartGCP() {
-        if gcpActive {
+        guard gcpActive else { startGCP(); return }
+        switch gcpProvider {
+        case .localCloud:
             perform("Restart LocalCloud", steps: [step("localcloud", ["restart", "--local-only", "--tail", "0"], 300)])
-        } else {
-            startGCP()
+        case .floci:
+            perform("Restart Floci GCP", steps: [flociRunStep("gcp", "restart")])
         }
     }
 
     // AWS actions
     func startAWS() {
-        perform("Start LocalStack", steps: colimaStartSteps() + [localStackRunStep("ensure")])
+        let ensure: CommandStep = awsProvider == .floci ? flociRunStep("aws", "ensure") : localStackRunStep("ensure")
+        perform("Start \(awsProvider.displayName)", steps: colimaStartSteps() + [ensure])
     }
 
     func stopAWS() {
-        perform("Stop LocalStack", steps: [step("docker", ["stop", "localstack"], 60)])
+        switch awsProvider {
+        case .localStack:
+            perform("Stop LocalStack", steps: [step("docker", ["stop", "localstack"], 60)])
+        case .floci:
+            perform("Stop Floci", steps: [flociRunStep("aws", "stop", timeout: 90)])
+        }
     }
 
     func restartAWS() {
-        if aws.containerExists {
-            perform("Restart LocalStack", steps: colimaStartSteps() + [localStackRunStep("restart")])
-        } else {
-            startAWS()
-        }
+        guard aws.containerExists else { startAWS(); return }
+        let restart: CommandStep = awsProvider == .floci ? flociRunStep("aws", "restart") : localStackRunStep("restart")
+        perform("Restart \(awsProvider.displayName)", steps: colimaStartSteps() + [restart])
     }
 
     // Combined actions
     func startAll() {
         var steps = colimaStartSteps()
-        steps.append(localStackRunStep("ensure"))
-        steps.append(step("localcloud", ["start", "--local-only", "--tail", "0"], 300))
+        steps.append(awsProvider == .floci ? flociRunStep("aws", "ensure") : localStackRunStep("ensure"))
+        switch gcpProvider {
+        case .localCloud:
+            steps.append(step("localcloud", ["start", "--local-only", "--tail", "0"], 300))
+        case .floci:
+            steps.append(flociRunStep("gcp", "ensure"))
+        }
         perform("Start everything", steps: steps)
+    }
+
+    // Runtime provider switching (Floci primary / LocalCloud & LocalStack fallback)
+    func switchGCPProvider(_ newProvider: GCPRuntime) {
+        guard !busy, newProvider != gcpProvider else { return }
+        let old = gcpProvider
+        providerConfig.gcp = newProvider
+        if let error = ProviderStore.save(providerConfig) {
+            message = "Could not save provider selection: \(error)"
+            messageIsError = true
+            return
+        }
+        gcpProvider = newProvider
+        activities.removeAll { $0.cloud == .gcp }
+        gcpServiceCounts = [:]
+        var steps = colimaStartSteps()
+        if gcpActive {
+            switch old {
+            case .localCloud: steps.append(step("localcloud", ["stop"], 90))
+            case .floci: steps.append(flociRunStep("gcp", "stop", timeout: 60))
+            }
+        }
+        switch newProvider {
+        case .localCloud:
+            steps.append(step("localcloud", ["start", "--local-only", "--tail", "0"], 300))
+        case .floci:
+            steps.append(flociRunStep("gcp", "ensure"))
+        }
+        perform("Switch GCP runtime to \(newProvider.displayName)", steps: steps, doneMessage: "GCP runtime is now \(newProvider.displayName) · source env.sh again in open terminals")
+    }
+
+    func switchAWSProvider(_ newProvider: AWSRuntime) {
+        guard !busy, newProvider != awsProvider else { return }
+        let old = awsProvider
+        providerConfig.aws = newProvider
+        if let error = ProviderStore.save(providerConfig) {
+            message = "Could not save provider selection: \(error)"
+            messageIsError = true
+            return
+        }
+        awsProvider = newProvider
+        activities.removeAll { $0.cloud == .aws }
+        var steps = colimaStartSteps()
+        if awsActive {
+            switch old {
+            case .localStack: steps.append(step("docker", ["stop", "localstack"], 60))
+            case .floci: steps.append(flociRunStep("aws", "stop", timeout: 60))
+            }
+        }
+        steps.append(newProvider == .floci ? flociRunStep("aws", "ensure") : localStackRunStep("ensure"))
+        perform("Switch AWS runtime to \(newProvider.displayName)", steps: steps, doneMessage: "AWS runtime is now \(newProvider.displayName) · source env.sh again in open terminals")
     }
 
     // Resource allocation
@@ -1257,7 +1596,7 @@ final class AppModel: ObservableObject {
 
         let hadSaved = FileManager.default.fileExists(atPath: ResourceStore.resourcesURL.path)
         let previous = ResourcePlan.load()
-        if let error = ResourceStore.apply(plan: plan, env: env) {
+        if let error = ResourceStore.apply(plan: plan, env: env, gcpProvider: gcpProvider) {
             message = "Resource allocation failed: \(error)"
             messageIsError = true
             errorLogsTitle = nil
@@ -1265,34 +1604,44 @@ final class AppModel: ObservableObject {
             return error
         }
 
+        let gcpNativeChanged = gcpProvider == .localCloud && (
+            ResourceValues.bigqueryMemory(previous) != ResourceValues.bigqueryMemory(plan)
+            || ResourceValues.memorystoreMaxMemory(previous) != ResourceValues.memorystoreMaxMemory(plan)
+            || ResourceValues.cloudsqlBufferPool(previous) != ResourceValues.cloudsqlBufferPool(plan)
+        )
         let gcpChanged = !hadSaved
             || previous.totalMiB(for: .gcp) != plan.totalMiB(for: .gcp)
             || previous.enabledServiceIDs(for: .gcp) != plan.enabledServiceIDs(for: .gcp)
-            || ResourceValues.bigqueryMemory(previous) != ResourceValues.bigqueryMemory(plan)
-            || ResourceValues.memorystoreMaxMemory(previous) != ResourceValues.memorystoreMaxMemory(plan)
-            || ResourceValues.cloudsqlBufferPool(previous) != ResourceValues.cloudsqlBufferPool(plan)
+            || gcpNativeChanged
         let awsChanged = !hadSaved
             || previous.totalMiB(for: .aws) != plan.totalMiB(for: .aws)
             || previous.enabledServiceIDs(for: .aws) != plan.enabledServiceIDs(for: .aws)
 
         let gcpRunning = gcpActive
         let awsRunning = awsActive && docker.reachable
+        let gcpName = runtimeDisplayName(for: .gcp)
+        let awsName = runtimeDisplayName(for: .aws)
         var steps: [CommandStep] = []
         if gcpRunning && gcpChanged {
-            steps.append(step("localcloud", ["restart", "--local-only", "--no-pull", "--tail", "0"], 240))
+            switch gcpProvider {
+            case .localCloud:
+                steps.append(step("localcloud", ["restart", "--local-only", "--no-pull", "--tail", "0"], 240))
+            case .floci:
+                steps.append(flociRunStep("gcp", "ensure", timeout: 240))
+            }
         }
         if awsRunning && awsChanged {
-            steps.append(localStackRunStep("ensure"))
+            steps.append(awsProvider == .floci ? flociRunStep("aws", "ensure", timeout: 240) : localStackRunStep("ensure"))
         }
 
         let gcpNote: String
-        if !gcpRunning { gcpNote = "LocalCloud applies on next start" }
-        else if gcpChanged { gcpNote = "LocalCloud restarting" }
-        else { gcpNote = "LocalCloud unchanged" }
+        if !gcpRunning { gcpNote = "\(gcpName) applies on next start" }
+        else if gcpChanged { gcpNote = "\(gcpName) restarting" }
+        else { gcpNote = "\(gcpName) unchanged" }
         let awsNote: String
-        if !awsRunning { awsNote = "LocalStack applies on next start" }
-        else if awsChanged { awsNote = "LocalStack updated" }
-        else { awsNote = "LocalStack unchanged" }
+        if !awsRunning { awsNote = "\(awsName) applies on next start" }
+        else if awsChanged { awsNote = "\(awsName) updated" }
+        else { awsNote = "\(awsName) unchanged" }
         let done = "Resource allocation applied · \(gcpNote) · \(awsNote)"
 
         if steps.isEmpty {
@@ -1567,12 +1916,16 @@ final class AppModel: ObservableObject {
         guard !busy, !showResources, !showLogs else { return }
         showKeyboardHelp = false
         let state = runtimeManage
-        state.prepare(for: cloud)
+        let providerKey = cloud == .gcp ? gcpProvider.rawValue : awsProvider.rawValue
+        let name = runtimeDisplayName(for: cloud)
+        state.prepare(for: cloud, providerKey: providerKey, runtimeName: name)
         let env = self.env
         let snap = snapshot
         DispatchQueue.global(qos: .userInitiated).async {
             let info = RuntimeInspector.inspect(cloud, env: env, snapshot: snap)
-            let cached: String? = cloud == .gcp ? RuntimeRegistry.cachedLocalCloudLatest(lite: info.image.lowercased().contains("lite")) : nil
+            let cached: String? = (cloud == .gcp && providerKey == "localcloud")
+                ? RuntimeRegistry.cachedLocalCloudLatest(lite: info.image.lowercased().contains("lite"))
+                : nil
             DispatchQueue.main.async {
                 guard state.cloud == cloud else { return }
                 state.applyInspection(info, cachedLatest: cached)
@@ -1590,17 +1943,24 @@ final class AppModel: ObservableObject {
             state.checkFailed = false
         }
         let env = self.env
+        let providerKey = cloud == .gcp ? gcpProvider.rawValue : awsProvider.rawValue
         let stateImage = state.cloud == cloud ? state.currentImage : ""
         let snapshotImage = cloud == .gcp ? gcp.image : aws.image
-        let fallback = cloud == .gcp ? RuntimeRegistry.defaultLocalCloudImage : RuntimeRegistry.defaultLocalStackImage
+        let fallback = providerConfig.image(for: cloud)
         let image = !stateImage.isEmpty ? stateImage : (!snapshotImage.isEmpty ? snapshotImage : fallback)
         let lite = image.lowercased().contains("lite")
         DispatchQueue.global(qos: .userInitiated).async {
             let result: RuntimeLookupResult
             if cloud == .gcp {
-                result = RuntimeRegistry.latestLocalCloudTag(env: env, lite: lite)
-            } else {
+                if providerKey == "localcloud" {
+                    result = RuntimeRegistry.latestLocalCloudTag(env: env, lite: lite)
+                } else {
+                    result = RuntimeRegistry.latestFlociTag(repo: RuntimeRegistry.flociGCPRepo, env: env)
+                }
+            } else if providerKey == "localstack" {
                 result = RuntimeRegistry.latestLocalStackTag(env: env)
+            } else {
+                result = RuntimeRegistry.latestFlociTag(repo: RuntimeRegistry.flociAWSRepo, env: env)
             }
             DispatchQueue.main.async {
                 switch result {
@@ -1621,7 +1981,7 @@ final class AppModel: ObservableObject {
                         state.checkFailed = true
                         state.checkMessage = "Update check failed: \(error)"
                     }
-                    self.message = "\(cloud.runtimeName) update check failed: \(error)"
+                    self.message = "\(self.runtimeDisplayName(for: cloud)) update check failed: \(error)"
                     self.messageIsError = true
                 }
             }
@@ -1629,45 +1989,62 @@ final class AppModel: ObservableObject {
     }
 
     private func updateBannerText(cloud: CloudKind, latest: String) -> String {
-        if cloud == .gcp {
-            let image = !runtimeManage.currentImage.isEmpty ? runtimeManage.currentImage : (gcp.image.isEmpty ? RuntimeRegistry.defaultLocalCloudImage : gcp.image)
+        let name = runtimeDisplayName(for: cloud)
+        let providerKey = cloud == .gcp ? gcpProvider.rawValue : awsProvider.rawValue
+        let fallback = providerConfig.image(for: cloud)
+        let snapshotImage = cloud == .gcp ? gcp.image : aws.image
+        let stateImage = runtimeManage.cloud == cloud ? runtimeManage.currentImage : ""
+        let image = !stateImage.isEmpty ? stateImage : (!snapshotImage.isEmpty ? snapshotImage : fallback)
+        let currentTag = RuntimeRegistry.tagSuffix(image)
+        let current = runtimeManage.cloud == cloud ? runtimeManage.currentVersion : ""
+        let upToDate = RuntimeRegistry.sameVersion(current: current, latest: latest)
+            || RuntimeRegistry.sameVersion(current: currentTag, latest: latest)
+            || currentTag == latest
+        if cloud == .gcp && providerKey == "localcloud" {
             let channel = image.lowercased().contains("lite") ? "lite" : "full"
-            let current = runtimeManage.cloud == .gcp ? runtimeManage.currentVersion : ""
-            let upToDate = RuntimeRegistry.sameVersion(current: current, latest: latest) || RuntimeRegistry.tagSuffix(image) == latest
             return "LocalCloud latest \(channel) image: \(latest)" + (upToDate ? " · up to date" : " · update available")
         }
-        let currentImage = runtimeManage.cloud == .aws && !runtimeManage.currentImage.isEmpty ? runtimeManage.currentImage : (aws.image.isEmpty ? RuntimeRegistry.defaultLocalStackImage : aws.image)
-        let currentTag = RuntimeRegistry.tagSuffix(currentImage)
-        if RuntimeRegistry.sameVersion(current: currentTag, latest: latest) || currentTag == latest {
-            return "LocalStack is up to date (\(latest))"
-        }
-        return "LocalStack latest tag: \(latest) (current \(currentTag)) · newer images may need a LocalStack auth token; failures roll back automatically"
+        if upToDate { return "\(name) is up to date (\(latest))" }
+        let hint = (cloud == .aws && providerKey == "localstack")
+            ? " · newer images may need a LocalStack auth token; failures roll back automatically"
+            : " · failures roll back automatically"
+        return "\(name) latest tag: \(latest) (current \(currentTag))\(hint)"
     }
 
     func upgradeRuntime(_ cloud: CloudKind) {
         guard !busy else { return }
+        let name = runtimeDisplayName(for: cloud)
+        var steps: [CommandStep]
         if cloud == .gcp {
-            perform("Upgrade LocalCloud", steps: [
-                step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "upgrade"], 900)
-            ], doneMessage: "LocalCloud upgrade complete")
+            if gcpProvider == .localCloud {
+                steps = [step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "upgrade"], 900)]
+            } else {
+                steps = [flociRunStep("gcp", "upgrade", timeout: 900)]
+            }
+        } else if awsProvider == .localStack {
+            steps = [localStackRunStep("upgrade", timeout: 900)]
         } else {
-            perform("Upgrade LocalStack", steps: [
-                localStackRunStep("upgrade", timeout: 900)
-            ], doneMessage: "LocalStack upgrade complete")
+            steps = [flociRunStep("aws", "upgrade", timeout: 900)]
         }
+        perform("Upgrade \(name)", steps: steps, doneMessage: "\(name) upgrade complete")
     }
 
     func reinstallRuntime(_ cloud: CloudKind) {
         guard !busy else { return }
+        let name = runtimeDisplayName(for: cloud)
+        var steps: [CommandStep]
         if cloud == .gcp {
-            perform("Reinstall LocalCloud", steps: [
-                step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "reinstall"], 900)
-            ], doneMessage: "LocalCloud reinstalled")
+            if gcpProvider == .localCloud {
+                steps = [step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "reinstall"], 900)]
+            } else {
+                steps = [flociRunStep("gcp", "reinstall", timeout: 900)]
+            }
+        } else if awsProvider == .localStack {
+            steps = [localStackRunStep("reinstall", timeout: 900)]
         } else {
-            perform("Reinstall LocalStack", steps: [
-                localStackRunStep("reinstall", timeout: 900)
-            ], doneMessage: "LocalStack reinstalled")
+            steps = [flociRunStep("aws", "reinstall", timeout: 900)]
         }
+        perform("Reinstall \(name)", steps: steps, doneMessage: "\(name) reinstalled")
     }
 
     @discardableResult
@@ -1677,15 +2054,27 @@ final class AppModel: ObservableObject {
         guard !value.isEmpty else { return "Enter a version tag or image reference." }
         guard !value.contains(where: { $0.isWhitespace }) else { return "Version tags and image references cannot contain spaces." }
         if cloud == .gcp {
-            guard let image = RuntimeRegistry.normalizeLocalCloudImage(value) else { return "Enter a LocalCloud tag such as lite, 0.1.20-lite, or a full image." }
-            perform("Set LocalCloud version", steps: [
-                step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "set-version", image], 900)
-            ], doneMessage: "LocalCloud version set to \(image)")
-        } else {
+            if gcpProvider == .localCloud {
+                guard let image = RuntimeRegistry.normalizeLocalCloudImage(value) else { return "Enter a LocalCloud tag such as lite, 0.1.20-lite, or a full image." }
+                perform("Set LocalCloud version", steps: [
+                    step("/usr/bin/ruby", ["\(Shell.projectRoot)/localcloud-manage.rb", "set-version", image], 900)
+                ], doneMessage: "LocalCloud version set to \(image)")
+            } else {
+                guard let image = RuntimeRegistry.normalizeFlociImage(value, repo: RuntimeRegistry.flociGCPRepo) else { return "Enter a Floci GCP tag such as 0.16.0 or latest." }
+                perform("Set Floci GCP version", steps: [
+                    flociRunStep("gcp", "set-version", extra: [image], timeout: 900)
+                ], doneMessage: "Floci GCP version set to \(image)")
+            }
+        } else if awsProvider == .localStack {
             guard let image = RuntimeRegistry.normalizeLocalStackImage(value) else { return "Enter a LocalStack tag such as 4.14.0 or latest." }
             perform("Set LocalStack version", steps: [
                 localStackRunStep("set-version", extra: [image], timeout: 900)
             ], doneMessage: "LocalStack version set to \(image)")
+        } else {
+            guard let image = RuntimeRegistry.normalizeFlociImage(value, repo: RuntimeRegistry.flociAWSRepo) else { return "Enter a Floci tag such as 2.7.0 or latest." }
+            perform("Set Floci version", steps: [
+                flociRunStep("aws", "set-version", extra: [image], timeout: 900)
+            ], doneMessage: "Floci version set to \(image)")
         }
         return nil
     }
@@ -1728,33 +2117,39 @@ final class AppModel: ObservableObject {
             targets.append(KeyboardTarget(id: "health", label: "Health check") { [weak self] in self?.runHealthCheck() })
         }
         if !busy {
-            targets.append(KeyboardTarget(id: "gcp.manage", label: "Manage LocalCloud (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.gcp) })
-            targets.append(KeyboardTarget(id: "gcp.services", label: showGCPServices ? "Hide LocalCloud services" : "Show LocalCloud services") { [weak self] in self?.toggleServices(.gcp) })
+            let gcpName = gcpProvider.displayName
+            let awsName = awsProvider.displayName
+            let otherGCP = gcpProvider == .floci ? GCPRuntime.localCloud : GCPRuntime.floci
+            let otherAWS = awsProvider == .floci ? AWSRuntime.localStack : AWSRuntime.floci
+            targets.append(KeyboardTarget(id: "gcp.provider", label: "GCP runtime: \(gcpName) · switch to \(otherGCP.displayName)") { [weak self] in self?.switchGCPProvider(otherGCP) })
+            targets.append(KeyboardTarget(id: "gcp.manage", label: "Manage \(gcpName) (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.gcp) })
+            targets.append(KeyboardTarget(id: "gcp.services", label: showGCPServices ? "Hide \(gcpName) services" : "Show \(gcpName) services") { [weak self] in self?.toggleServices(.gcp) })
             if gcpActive {
-                targets.append(KeyboardTarget(id: "gcp.stop", label: "Stop LocalCloud") { [weak self] in self?.stopGCP() })
-                targets.append(KeyboardTarget(id: "gcp.restart", label: "Restart LocalCloud") { [weak self] in self?.restartGCP() })
-                if gcp.gatewayUp {
+                targets.append(KeyboardTarget(id: "gcp.stop", label: "Stop \(gcpName)") { [weak self] in self?.stopGCP() })
+                targets.append(KeyboardTarget(id: "gcp.restart", label: "Restart \(gcpName)") { [weak self] in self?.restartGCP() })
+                if gcpProvider == .localCloud && gcp.gatewayUp {
                     targets.append(KeyboardTarget(id: "gcp.console", label: "Open LocalCloud Console") { [weak self] in self?.openConsole() })
                 }
             } else if gcp.installed {
-                targets.append(KeyboardTarget(id: "gcp.start", label: "Start LocalCloud") { [weak self] in self?.startGCP() })
+                targets.append(KeyboardTarget(id: "gcp.start", label: "Start \(gcpName)") { [weak self] in self?.startGCP() })
             }
-            targets.append(KeyboardTarget(id: "gcp.logs", label: "LocalCloud logs") { [weak self] in self?.openLogs(.localCloud) })
+            targets.append(KeyboardTarget(id: "gcp.logs", label: "\(gcpName) logs") { [weak self] in self?.openLogs(.gcp(self?.gcpProvider ?? .floci)) })
             if gcp.installed && docker.reachable {
-                targets.append(KeyboardTarget(id: "gcp.reset", label: "Reset LocalCloud data") { [weak self] in self?.pendingReset = .localCloud })
+                targets.append(KeyboardTarget(id: "gcp.reset", label: "Reset \(gcpName) data") { [weak self] in self?.pendingReset = .gcp(self?.gcpProvider ?? .floci) })
             }
 
-            targets.append(KeyboardTarget(id: "aws.manage", label: "Manage LocalStack (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.aws) })
-            targets.append(KeyboardTarget(id: "aws.services", label: showAWSServices ? "Hide LocalStack services" : "Show LocalStack services") { [weak self] in self?.toggleServices(.aws) })
+            targets.append(KeyboardTarget(id: "aws.provider", label: "AWS runtime: \(awsName) · switch to \(otherAWS.displayName)") { [weak self] in self?.switchAWSProvider(otherAWS) })
+            targets.append(KeyboardTarget(id: "aws.manage", label: "Manage \(awsName) (updates, reinstall, version)") { [weak self] in self?.openRuntimeManagement(.aws) })
+            targets.append(KeyboardTarget(id: "aws.services", label: showAWSServices ? "Hide \(awsName) services" : "Show \(awsName) services") { [weak self] in self?.toggleServices(.aws) })
             if awsActive {
-                targets.append(KeyboardTarget(id: "aws.stop", label: "Stop LocalStack") { [weak self] in self?.stopAWS() })
-                targets.append(KeyboardTarget(id: "aws.restart", label: "Restart LocalStack") { [weak self] in self?.restartAWS() })
+                targets.append(KeyboardTarget(id: "aws.stop", label: "Stop \(awsName)") { [weak self] in self?.stopAWS() })
+                targets.append(KeyboardTarget(id: "aws.restart", label: "Restart \(awsName)") { [weak self] in self?.restartAWS() })
             } else {
-                targets.append(KeyboardTarget(id: "aws.start", label: "Start LocalStack") { [weak self] in self?.startAWS() })
+                targets.append(KeyboardTarget(id: "aws.start", label: "Start \(awsName)") { [weak self] in self?.startAWS() })
             }
-            targets.append(KeyboardTarget(id: "aws.logs", label: "LocalStack logs") { [weak self] in self?.openLogs(.localStack) })
+            targets.append(KeyboardTarget(id: "aws.logs", label: "\(awsName) logs") { [weak self] in self?.openLogs(.aws(self?.awsProvider ?? .floci)) })
             if aws.containerExists && docker.reachable {
-                targets.append(KeyboardTarget(id: "aws.reset", label: "Reset LocalStack data") { [weak self] in self?.pendingReset = .localStack })
+                targets.append(KeyboardTarget(id: "aws.reset", label: "Reset \(awsName) data") { [weak self] in self?.pendingReset = .aws(self?.awsProvider ?? .floci) })
             }
         }
         if !busy && colima.installed {
@@ -1966,9 +2361,17 @@ final class AppModel: ObservableObject {
 
     func stopAll() {
         var steps: [CommandStep] = []
-        if gcpActive { steps.append(step("localcloud", ["stop"], 90)) }
+        if gcpActive {
+            switch gcpProvider {
+            case .localCloud: steps.append(step("localcloud", ["stop"], 90))
+            case .floci: steps.append(flociRunStep("gcp", "stop", timeout: 90))
+            }
+        }
         if docker.reachable && aws.containerExists && (awsActive || aws.state == .stopped) {
-            steps.append(step("docker", ["stop", "localstack"], 60))
+            switch awsProvider {
+            case .localStack: steps.append(step("docker", ["stop", "localstack"], 60))
+            case .floci: steps.append(flociRunStep("aws", "stop", timeout: 90))
+            }
         }
         if colima.running { steps.append(step("colima", ["stop"], 120)) }
         perform("Stop everything", steps: steps, ignoreFailure: true)
@@ -1978,40 +2381,60 @@ final class AppModel: ObservableObject {
         guard let target = pendingReset else { return }
         pendingReset = nil
         switch target {
-        case .localCloud:
+        case .gcp(let provider):
             activities.removeAll { $0.cloud == .gcp }
             gcpServiceCounts = [:]
-            resetGCP()
-        case .localStack:
+            resetGCP(provider)
+        case .aws(let provider):
             activities.removeAll { $0.cloud == .aws }
-            resetAWS()
+            resetAWS(provider)
         }
     }
 
-    func resetGCP() {
-        perform("Reset LocalCloud data", steps: [step("localcloud", ["reset", "--local-only"], 180)])
+    func resetGCP(_ provider: GCPRuntime? = nil) {
+        switch provider ?? gcpProvider {
+        case .localCloud:
+            perform("Reset LocalCloud data", steps: [step("localcloud", ["reset", "--local-only"], 180)])
+        case .floci:
+            perform("Reset Floci GCP data", steps: [flociRunStep("gcp", "reset", timeout: 60)])
+        }
     }
 
-    func resetAWS() {
-        perform("Reset LocalStack data", steps: [
-            step("docker", ["rm", "-f", "localstack"], 60),
-            step("docker", ["volume", "rm", "localstack_data"], 60)
-        ])
+    func resetAWS(_ provider: AWSRuntime? = nil) {
+        switch provider ?? awsProvider {
+        case .localStack:
+            perform("Reset LocalStack data", steps: [
+                step("docker", ["rm", "-f", "localstack"], 60),
+                step("docker", ["volume", "rm", "localstack_data"], 60)
+            ])
+        case .floci:
+            perform("Reset Floci data", steps: [flociRunStep("aws", "reset", timeout: 60)])
+        }
     }
 
     // Misc actions
     func openConsole() {
-        guard let url = URL(string: "http://127.0.0.1:5380") else { return }
-        NSWorkspace.shared.open(url)
+        switch gcpProvider {
+        case .localCloud:
+            guard let url = URL(string: "http://127.0.0.1:5380") else { return }
+            NSWorkspace.shared.open(url)
+        case .floci:
+            guard let url = URL(string: "http://127.0.0.1:4588/_floci/info") else { return }
+            NSWorkspace.shared.open(url)
+        }
     }
 
     func openTerminal() {
         let path = "\(Shell.projectRoot)/terminal.command"
         let fm = FileManager.default
         do {
-            if !fm.fileExists(atPath: path) {
-                try Scripts.terminalLauncher(root: Shell.projectRoot).write(toFile: path, atomically: true, encoding: .utf8)
-            }
+            let script = Scripts.terminalLauncher(
+                root: Shell.projectRoot,
+                awsLabel: awsProvider.displayName,
+                gcpLabel: gcpProvider.displayName,
+                gcpPort: gcpProvider.port
+            )
+            try script.write(toFile: path, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: path)
         } catch {
             message = "Could not prepare terminal launcher: \(error.localizedDescription)"
@@ -2052,7 +2475,7 @@ final class AppModel: ObservableObject {
                 self.errorLogsText = ""
                 self.logsToken = UUID()
                 self.logsTitle = "Health check"
-                self.logsSubtitle = "End-to-end requests to LocalCloud and LocalStack"
+                self.logsSubtitle = "End-to-end requests to your active GCP and AWS runtimes"
                 self.logsText = report.text
                 self.logsLoading = false
                 self.showLogs = true
@@ -2082,27 +2505,39 @@ final class AppModel: ObservableObject {
         }
 
         lines.append("")
-        lines.append("GCP · LocalCloud (:5380)")
-        if let g = snapshot?.gcp, g.state == .running {
-            check("Cloud Storage buckets", #"gcloud storage buckets list --format="value(name)""#)
-            check("Pub/Sub topics", #"gcloud pubsub topics list --format="value(name)" | sed "s#projects/[^/]*/topics/##""#)
-            check("Spanner instances", #"gcloud spanner instances list --format="value(name)""#)
-            check("BigQuery query", #"curl -fsS --max-time 6 "${BIGQUERY_EMULATOR_HOST%/}/bigquery/v2/projects/${GOOGLE_CLOUD_PROJECT}/queries" -H "Content-Type: application/json" -d '{"query":"SELECT 1 AS value","useLegacySql":false}' | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); print("rows=" + str(len(d.get("rows", []))))'"#)
-        } else {
-            lines.append("  SKIP  LocalCloud is not running")
-            skipped += 4
+        if let g = snapshot?.gcp {
+            lines.append("GCP · \(g.provider.displayName) (:\(g.provider.port))")
+            if g.state == .running {
+                switch g.provider {
+                case .localCloud:
+                    check("Cloud Storage buckets", #"gcloud storage buckets list --format="value(name)""#)
+                    check("Pub/Sub topics", #"gcloud pubsub topics list --format="value(name)" | sed "s#projects/[^/]*/topics/##""#)
+                    check("Spanner instances", #"gcloud spanner instances list --format="value(name)""#)
+                    check("BigQuery query", #"curl -fsS --max-time 6 "${BIGQUERY_EMULATOR_HOST%/}/bigquery/v2/projects/${GOOGLE_CLOUD_PROJECT}/queries" -H "Content-Type: application/json" -d '{"query":"SELECT 1 AS value","useLegacySql":false}' | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); print("rows=" + str(len(d.get("rows", []))))'"#)
+                case .floci:
+                    check("Cloud Storage buckets", #"gcloud storage buckets list --format="value(name)""#)
+                    check("Pub/Sub topics", #"gcloud pubsub topics list --format="value(name)" | sed "s#projects/[^/]*/topics/##""#)
+                    check("Secret Manager secrets", #"gcloud secrets list --format="value(name)" | sed "s#projects/[^/]*/secrets/##""#)
+                    check("BigQuery query", #"curl -fsS --max-time 6 "${BIGQUERY_EMULATOR_HOST%/}/bigquery/v2/projects/${GOOGLE_CLOUD_PROJECT}/queries" -H "Content-Type: application/json" -d '{"query":"SELECT 1 AS value","useLegacySql":false}' | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); print("rows=" + str(len(d.get("rows", []))))'"#)
+                }
+            } else {
+                lines.append("  SKIP  \(g.provider.displayName) is not running")
+                skipped += 4
+            }
         }
 
         lines.append("")
-        lines.append("AWS · LocalStack (:4566)")
-        if let a = snapshot?.aws, a.state == .running {
-            check("STS caller identity", #"aws sts get-caller-identity --query "[Account, Arn]" --output text"#)
-            check("S3 buckets", #"aws s3api list-buckets --query "Buckets[].Name" --output text"#)
-            check("DynamoDB tables", #"aws dynamodb list-tables --query "TableNames" --output text"#)
-            check("SQS queues", #"aws sqs list-queues --query "QueueUrls" --output text"#)
-        } else {
-            lines.append("  SKIP  LocalStack is not running")
-            skipped += 4
+        if let a = snapshot?.aws {
+            lines.append("AWS · \(a.provider.displayName) (:4566)")
+            if a.state == .running {
+                check("STS caller identity", #"aws sts get-caller-identity --query "[Account, Arn]" --output text"#)
+                check("S3 buckets", #"aws s3api list-buckets --query "Buckets[].Name" --output text"#)
+                check("DynamoDB tables", #"aws dynamodb list-tables --query "TableNames" --output text"#)
+                check("SQS queues", #"aws sqs list-queues --query "QueueUrls" --output text"#)
+            } else {
+                lines.append("  SKIP  \(a.provider.displayName) is not running")
+                skipped += 4
+            }
         }
 
         lines.append("")
@@ -2207,7 +2642,7 @@ final class AppModel: ObservableObject {
 
     nonisolated private static func fetchLogs(_ target: LogTarget, env: [String: String]) -> String {
         switch target {
-        case .localCloud:
+        case .gcp(.localCloud):
             let primary = Shell.run("localcloud", ["logs", "--tail", "250"], timeout: 20, env: env)
             var text = combined(primary)
             if !primary.ok || text.isEmpty {
@@ -2217,8 +2652,18 @@ final class AppModel: ObservableObject {
             }
             if text.isEmpty { return primary.ok ? "No logs yet." : primary.message }
             return text
-        case .localStack:
+        case .gcp(.floci):
+            let r = Shell.run("docker", ["logs", "--tail", "250", "floci-gcp"], timeout: 20, env: env)
+            let text = combined(r)
+            if text.isEmpty { return r.ok ? "No logs yet." : r.message }
+            return text
+        case .aws(.localStack):
             let r = Shell.run("docker", ["logs", "--tail", "250", "localstack"], timeout: 20, env: env)
+            let text = combined(r)
+            if text.isEmpty { return r.ok ? "No logs yet." : r.message }
+            return text
+        case .aws(.floci):
+            let r = Shell.run("docker", ["logs", "--tail", "250", "floci-aws"], timeout: 20, env: env)
             let text = combined(r)
             if text.isEmpty { return r.ok ? "No logs yet." : r.message }
             return text
@@ -2226,12 +2671,14 @@ final class AppModel: ObservableObject {
     }
 }
 
-enum LogTarget {
-    case localCloud, localStack
+enum LogTarget: Equatable {
+    case gcp(GCPRuntime), aws(AWSRuntime)
     var title: String {
         switch self {
-        case .localCloud: return "LocalCloud logs (GCP)"
-        case .localStack: return "LocalStack logs (AWS)"
+        case .gcp(.localCloud): return "LocalCloud logs (GCP)"
+        case .gcp(.floci): return "Floci GCP logs (GCP)"
+        case .aws(.localStack): return "LocalStack logs (AWS)"
+        case .aws(.floci): return "Floci logs (AWS)"
         }
     }
 }
@@ -2483,13 +2930,11 @@ struct ContentView: View {
     }
 
     private var resetAlertTitle: String {
-        model.pendingReset == .localCloud ? "Reset LocalCloud project data?" : "Reset LocalStack data?"
+        model.pendingReset?.title ?? "Reset data?"
     }
 
     private var resetAlertMessage: String {
-        model.pendingReset == .localCloud
-            ? "Replaces the local-gcp-project buckets, topics, tables, and databases with a fresh seeded project. The container and its Docker volume stay. This cannot be undone."
-            : "Removes the localstack container and deletes its localstack_data volume, including all buckets, tables, queues, and functions. Next Start creates a fresh LocalStack. This cannot be undone."
+        model.pendingReset?.message ?? ""
     }
 
     private var header: some View {
@@ -2663,7 +3108,7 @@ struct ContentView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 .disabled(model.busy)
-                .help("Stops LocalCloud, LocalStack and the Colima VM. Data is kept.")
+                .help("Stops the active cloud runtimes and the Colima VM. Data is kept.")
                 .keyboardTarget("stopAll")
             } else {
                 Button {
@@ -2676,7 +3121,7 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .disabled(model.busy)
-                .help("Starts Colima (if needed), LocalStack and LocalCloud")
+                .help("Starts Colima (if needed), then the active AWS and GCP runtimes")
                 .keyboardTarget("startAll")
 
                 if model.anyActive {
@@ -2690,7 +3135,7 @@ struct ContentView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.large)
                     .disabled(model.busy)
-                    .help("Stops LocalCloud, LocalStack and the Colima VM. Data is kept.")
+                    .help("Stops the active cloud runtimes and the Colima VM. Data is kept.")
                     .keyboardTarget("stopAll")
                 }
             }
@@ -2705,7 +3150,7 @@ struct ContentView: View {
             .buttonStyle(.bordered)
             .controlSize(.large)
             .disabled(model.busy)
-            .help("Run real requests against LocalStack and LocalCloud and show what passed")
+            .help("Run real requests against the active AWS and GCP runtimes and show what passed")
             .keyboardTarget("health")
 
             Spacer()
@@ -2854,11 +3299,13 @@ struct LocalCloudCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("GCP")
                         .font(.system(size: 20, weight: .semibold))
-                    Text("LocalCloud" + (g.version.isEmpty ? "" : " \(g.version)"))
+                    Text(g.provider.displayName + (g.version.isEmpty ? "" : " \(g.version)"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                RuntimeProviderMenu(cloud: .gcp)
+                    .keyboardTarget("gcp.provider")
                 RuntimeManageMenu(cloud: .gcp)
                     .keyboardTarget("gcp.manage")
                 StatusBadge(state: g.state)
@@ -2899,15 +3346,17 @@ struct LocalCloudCard: View {
                     Button("Restart") { model.restartGCP() }
                         .buttonStyle(.bordered)
                         .keyboardTarget("gcp.restart")
-                    Button {
-                        model.openConsole()
-                    } label: {
-                        Label("Console", systemImage: "macwindow")
+                    if g.provider == .localCloud {
+                        Button {
+                            model.openConsole()
+                        } label: {
+                            Label("Console", systemImage: "macwindow")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!g.gatewayUp)
+                        .help("Open the LocalCloud web console at http://127.0.0.1:5380")
+                        .keyboardTarget("gcp.console")
                     }
-                    .buttonStyle(.bordered)
-                    .disabled(!g.gatewayUp)
-                    .help("Open the LocalCloud web console at http://127.0.0.1:5380")
-                    .keyboardTarget("gcp.console")
                 } else {
                     Button {
                         model.startGCP()
@@ -2916,26 +3365,26 @@ struct LocalCloudCard: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.busy || !g.installed)
-                    .help("Starts Colima first if needed, then LocalCloud on :5380")
+                    .help("Starts Colima first if needed, then \(g.provider.displayName) on :\(g.provider.port)")
                     .keyboardTarget("gcp.start")
                 }
                 Spacer()
                 Button {
-                    model.openLogs(.localCloud)
+                    model.openLogs(.gcp(g.provider))
                 } label: {
                     Label("Logs", systemImage: "doc.text")
                 }
                 .buttonStyle(.bordered)
                 .keyboardTarget("gcp.logs")
                 Button(role: .destructive) {
-                    model.pendingReset = .localCloud
+                    model.pendingReset = .gcp(g.provider)
                 } label: {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.busy || !g.installed || !model.docker.reachable)
-                .help("Reset LocalCloud project data…")
-                .accessibilityLabel("Reset LocalCloud data")
+                .help("Reset \(g.provider.displayName) data…")
+                .accessibilityLabel("Reset \(g.provider.displayName) data")
                 .keyboardTarget("gcp.reset")
             }
             .controlSize(.large)
@@ -2946,11 +3395,12 @@ struct LocalCloudCard: View {
 
     private func metricFor(_ g: LocalCloudStatus) -> (value: String?, title: String, detail: String) {
         if g.state == .running {
-            let count = g.serviceCount > 0 ? g.serviceCount : 23
-            return ("\(count)", "services ready", "Gateway healthy on :5380")
+            let count = g.serviceCount > 0 ? g.serviceCount : (g.provider == .floci ? 28 : 23)
+            let detail = g.provider == .floci ? "Floci GCP · always free · :4588" : "Gateway healthy on :5380"
+            return ("\(count)", "services ready", detail)
         }
         if g.detail == "Checking…" {
-            return (nil, "Checking…", "Reading LocalCloud status")
+            return (nil, "Checking…", "Reading \(g.provider.displayName) status")
         }
         let line = g.detail.components(separatedBy: "\n").first ?? g.detail
         let prefix = "\(g.state.label) · "
@@ -2973,11 +3423,13 @@ struct LocalStackCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("AWS")
                         .font(.system(size: 20, weight: .semibold))
-                    Text("LocalStack" + (a.version.isEmpty ? "" : " \(a.version)"))
+                    Text(a.provider.displayName + (a.version.isEmpty ? "" : " \(a.version)"))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                RuntimeProviderMenu(cloud: .aws)
+                    .keyboardTarget("aws.provider")
                 RuntimeManageMenu(cloud: .aws)
                     .keyboardTarget("aws.manage")
                 StatusBadge(state: a.state)
@@ -3026,26 +3478,26 @@ struct LocalStackCard: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(model.busy)
-                    .help("Starts Colima first if needed, then LocalStack on :4566")
+                    .help("Starts Colima first if needed, then \(a.provider.displayName) on :4566")
                     .keyboardTarget("aws.start")
                 }
                 Spacer()
                 Button {
-                    model.openLogs(.localStack)
+                    model.openLogs(.aws(a.provider))
                 } label: {
                     Label("Logs", systemImage: "doc.text")
                 }
                 .buttonStyle(.bordered)
                 .keyboardTarget("aws.logs")
                 Button(role: .destructive) {
-                    model.pendingReset = .localStack
+                    model.pendingReset = .aws(a.provider)
                 } label: {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.busy || !a.containerExists || !model.docker.reachable)
-                .help("Reset LocalStack data…")
-                .accessibilityLabel("Reset LocalStack data")
+                .help("Reset \(a.provider.displayName) data…")
+                .accessibilityLabel("Reset \(a.provider.displayName) data")
                 .keyboardTarget("aws.reset")
             }
             .controlSize(.large)
@@ -3056,11 +3508,12 @@ struct LocalStackCard: View {
 
     private func metricFor(_ a: LocalStackStatus) -> (value: String?, title: String, detail: String) {
         if a.state == .running {
-            let count = a.availableServices > 0 ? a.availableServices : 35
-            return ("\(count)", "services available", "Community edition on :4566")
+            let count = a.availableServices > 0 ? a.availableServices : (a.provider == .floci ? 139 : 35)
+            let detail = a.provider == .floci ? "Floci · always free · :4566" : "Community edition on :4566"
+            return ("\(count)", "services available", detail)
         }
         if a.detail == "Checking…" {
-            return (nil, "Checking…", "Reading LocalStack status")
+            return (nil, "Checking…", "Reading \(a.provider.displayName) status")
         }
         let line = a.detail.components(separatedBy: "\n").first ?? a.detail
         let prefix = "\(a.state.label) · "
@@ -3214,7 +3667,7 @@ struct MenuBarContent: View {
             openWindow(id: "main")
             NSApp.activate(ignoringOtherApps: true)
         }
-        Button("Open LocalCloud Console") {
+        Button(model.gcpProvider == .localCloud ? "Open LocalCloud Console" : "Open Floci GCP API info") {
             model.openConsole()
         }
         .disabled(!model.gcp.gatewayUp)
