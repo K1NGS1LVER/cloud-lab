@@ -164,9 +164,15 @@ cmd_start() {
 }
 
 cmd_stop() {
+  local docker_running=0
+  if docker info >/dev/null 2>&1; then docker_running=1; fi
+  # Stop GCP first (may also stop Colima)
   echo "Stopping GCP ($(provider gcp floci-gcp))..."; stop_gcp
-  if docker info >/dev/null 2>&1; then
+  # Stop AWS only if Docker was running before we started (or still is)
+  if [ "$docker_running" = "1" ] || docker info >/dev/null 2>&1; then
     echo "Stopping AWS ($(provider aws floci))..."; stop_aws
+  else
+    echo "  Skipping AWS stop – Docker/Colima not running."
   fi
 }
 
@@ -177,8 +183,14 @@ cmd_status() {
 
 case "${1:-}" in
   start) cmd_start ;;
-  stop) cmd_stop ;;
+  stop)
+    case "${2:-}" in
+      gcp) echo "Stopping GCP ($(provider gcp floci-gcp))..."; stop_gcp ;;
+      aws) echo "Stopping AWS ($(provider aws floci))..."; stop_aws ;;
+      "") cmd_stop ;;
+      *) echo "Usage: $0 stop [gcp|aws]" >&2; exit 2 ;;
+    esac ;;
   status) cmd_status ;;
   switch) shift; cmd_switch "$@" ;;
-  *) echo "Usage: $0 {start|stop|status|switch <gcp|aws> <runtime>}" >&2; exit 2 ;;
+  *) echo "Usage: $0 {start|stop [gcp|aws]|status|switch <gcp|aws> <runtime>}" >&2; exit 2 ;;
 esac

@@ -1614,6 +1614,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopGCP() {
+        guard gcpActive else { perform("Stop GCP", steps: [], doneMessage: "GCP already stopped"); return }
         switch gcpProvider {
         case .localCloud:
             perform("Stop LocalCloud", steps: [step("localcloud", ["stop"], 90)])
@@ -1639,6 +1640,7 @@ final class AppModel: ObservableObject {
     }
 
     func stopAWS() {
+        guard awsActive else { perform("Stop AWS", steps: [], doneMessage: "AWS already stopped"); return }
         switch awsProvider {
         case .localStack:
             perform("Stop LocalStack", steps: [step("docker", ["stop", "localstack"], 60)])
@@ -2485,7 +2487,7 @@ final class AppModel: ObservableObject {
             case .floci: steps.append(flociRunStep("gcp", "stop", timeout: 90))
             }
         }
-        if docker.reachable && aws.containerExists && (awsActive || aws.state == .stopped) {
+        if awsActive {
             switch awsProvider {
             case .localStack: steps.append(step("docker", ["stop", "localstack"], 60))
             case .floci: steps.append(flociRunStep("aws", "stop", timeout: 90))
