@@ -32,12 +32,12 @@ cat > "$HOME/.local/bin/cloudlab" <<'SH'
 #!/bin/bash
 APP="${CLOUDLAB_APP:-}"
 if [ -z "$APP" ]; then
-  for candidate in "/Applications/Cloud Lab.app" "$HOME/Applications/Cloud Lab.app" "/Applications/CloudLab.app" "$HOME/Applications/CloudLab.app" "$HOME/projects/cloud_computing/cloud-lab/app/CloudLab.app"; do
+  for candidate in "/Applications/Cloud Lab.app" "$HOME/Applications/Cloud Lab.app" "/Applications/CloudLab.app" "$HOME/Applications/CloudLab.app" "$HOME/projects/cloud_computing/cloud-lab-app/app/CloudLab.app"; do
     if [ -d "$candidate" ]; then APP="$candidate"; break; fi
   done
 fi
 if [ -z "$APP" ] || [ ! -d "$APP" ]; then
-  echo "Cloud Lab is not installed. Run ~/projects/cloud_computing/cloud-lab/app/install-app.sh first." >&2
+  echo "Cloud Lab is not installed. Run ~/projects/cloud_computing/cloud-lab-app/app/install-app.sh first." >&2
   exit 1
 fi
 exec /usr/bin/open "$APP"
